@@ -1,83 +1,71 @@
 package com.water.von.ui.viewmodel
 
 import android.app.Application
-import android.content.Context
-import android.content.Intent
-import android.os.Build
 import androidx.lifecycle.AndroidViewModel
+import com.water.von.data.AppPreferences
+import com.water.von.data.AppStateRepository
+import com.water.von.data.MqttBrokerConfig
+import com.water.von.service.MqttBus
+import com.water.von.service.MqttCommand
 import com.water.von.service.MqttService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * MQTT 通信设置页面 ViewModel
- * 负责管理 MQTT 连接配置表单并触发前台服务重连
+ * MQTT 通信设置与网络诊断日志 ViewModel
  */
 class ConfigViewModel(application: Application) : AndroidViewModel(application) {
-    private val sharedPrefs = com.water.von.utils.SecurePrefs.get(application)
+    private val prefs = AppPreferences.getInstance(application)
 
-    // 表单状态 Flow
     private val _brokerIp = MutableStateFlow("")
-    val brokerIp: StateFlow<String> = _brokerIp
+    val brokerIp: StateFlow<String> = _brokerIp.asStateFlow()
 
-    private val _brokerPort = MutableStateFlow(1883)
-    val brokerPort: StateFlow<Int> = _brokerPort
+    private val _brokerPort = MutableStateFlow(MqttBrokerConfig.DEFAULT_BROKER_PORT)
+    val brokerPort: StateFlow<Int> = _brokerPort.asStateFlow()
 
     private val _username = MutableStateFlow("")
-    val username: StateFlow<String> = _username
+    val username: StateFlow<String> = _username.asStateFlow()
 
     private val _password = MutableStateFlow("")
-    val password: StateFlow<String> = _password
+    val password: StateFlow<String> = _password.asStateFlow()
 
     private val _clientId = MutableStateFlow("")
-    val clientId: StateFlow<String> = _clientId
+    val clientId: StateFlow<String> = _clientId.asStateFlow()
 
-    // 绑定网络诊断调试日志与网络状态
-    val isConnected: StateFlow<Boolean> = MqttService.isConnected
-    val consoleLogs: StateFlow<List<String>> = MqttService.mqttLogs
+    val isConnected: StateFlow<Boolean> = AppStateRepository.isConnected
+    val consoleLogs: StateFlow<List<String>> = AppStateRepository.mqttLogs
 
     init {
         loadConfig()
     }
 
     fun updateBrokerIp(value: String) { _brokerIp.value = value }
-    fun updateBrokerPort(value: Int) { _brokerPort.value = value }
+    fun updateBrokerPort(value: Int) { _brokerPort.value = value.coerceIn(1, 65535) }
     fun updateUsername(value: String) { _username.value = value }
     fun updatePassword(value: String) { _password.value = value }
     fun updateClientId(value: String) { _clientId.value = value }
 
-    /**
-     * 从 SharedPreferences 中加载配置
-     */
     fun loadConfig() {
-        _brokerIp.value = sharedPrefs.getString("broker_ip", "voicevon.vicp.io") ?: "voicevon.vicp.io"
-        _brokerPort.value = sharedPrefs.getInt("broker_port", 1883)
-        _username.value = sharedPrefs.getString("username", "von") ?: "von"
-        _password.value = sharedPrefs.getString("password", "von123456") ?: "von123456"
-        _clientId.value = sharedPrefs.getString("client_id", "") ?: ""
+        val cfg = prefs.getMqttBrokerConfig()
+        _brokerIp.value = cfg.brokerIp
+        _brokerPort.value = cfg.brokerPort
+        _username.value = cfg.username
+        _password.value = cfg.password
+        _clientId.value = cfg.clientId
     }
 
-    /**
-     * 保存当前表单配置到 SharedPreferences 并通知重连
-     */
     fun saveAndConnect() {
-        sharedPrefs.edit().apply {
-            putString("broker_ip", _brokerIp.value)
-            putInt("broker_port", _brokerPort.value)
-            putString("username", _username.value)
-            putString("password", _password.value)
-            putString("client_id", _clientId.value)
-            apply()
-        }
-
-        // 保证后台常驻服务启动并通知内部重连
-        val context = getApplication<Application>()
-        val serviceIntent = Intent(context, MqttService::class.java)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            context.startForegroundService(serviceIntent)
-        } else {
-            context.startService(serviceIntent)
-        }
-        com.water.von.service.MqttBus.sendCommand(com.water.von.service.MqttCommand.Reconnect)
+        prefs.saveMqttBrokerConfig(
+            MqttBrokerConfig(
+                brokerIp = _brokerIp.value,
+                brokerPort = _brokerPort.value,
+                username = _username.value,
+                password = _password.value,
+                clientId = _clientId.value
+            )
+        )
+        MqttService.startService(getApplication())
+        MqttBus.sendCommand(MqttCommand.Reconnect)
     }
 }

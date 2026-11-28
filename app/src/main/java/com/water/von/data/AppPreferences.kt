@@ -1,0 +1,212 @@
+package com.water.von.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import com.water.von.utils.SecurePrefs
+
+data class MqttBrokerConfig(
+    val brokerIp: String = DEFAULT_BROKER_IP,
+    val brokerPort: Int = DEFAULT_BROKER_PORT,
+    val username: String = DEFAULT_USERNAME,
+    val password: String = DEFAULT_PASSWORD,
+    val clientId: String = ""
+) {
+    val brokerUrlDisplay: String
+        get() = if (brokerIp.isBlank()) "未配置 Broker" else "$brokerIp:$brokerPort"
+
+    companion object {
+        const val DEFAULT_BROKER_IP = "voicevon.vicp.io"
+        const val DEFAULT_BROKER_PORT = 1883
+        const val DEFAULT_USERNAME = "von"
+        const val DEFAULT_PASSWORD = "von123456"
+    }
+}
+
+data class StationConfig(
+    val englishName: String = "home",
+    val chineseName: String = "工厂之家",
+    val showNotificationPopup: Boolean = true,
+    val useNotificationSound: Boolean = true,
+    val useGpsPositioning: Boolean = true
+)
+
+data class CameraMutationConfig(
+    val enabled: Boolean = false,
+    val intervalSec: Int = 10,
+    val blockThreshPct: Int = 15,
+    val minBlocks: Int = 3
+) {
+    val blockThresh: Float get() = blockThreshPct / 100f
+}
+
+data class RelaySamplingParams(
+    val durationMinutes: List<Int> = listOf(90, 120, 40),
+    val pumpTimeSeconds: List<Int> = listOf(10, 10, 10)
+) {
+    companion object {
+        const val MIN_DURATION_MIN = 10
+        const val MAX_DURATION_MIN = 480
+        const val MIN_PUMP_SEC = 5
+        const val MAX_PUMP_SEC = 120
+    }
+}
+
+/**
+ * 全局统一配置访问层，集中管理所有 SharedPreferences / SecurePrefs 键名与默认值
+ */
+class AppPreferences private constructor(private val appContext: Context) {
+
+    companion object {
+        private const val DEBUG_PREFS = "mqtt_debug_config"
+        private const val STATION_PREFS = "station_settings"
+
+        @Volatile
+        private var instance: AppPreferences? = null
+
+        fun getInstance(context: Context): AppPreferences {
+            return instance ?: synchronized(this) {
+                instance ?: AppPreferences(context.applicationContext).also { instance = it }
+            }
+        }
+    }
+
+    private val securePrefs: SharedPreferences by lazy { SecurePrefs.get(appContext) }
+    private val debugPrefs: SharedPreferences by lazy {
+        appContext.getSharedPreferences(DEBUG_PREFS, Context.MODE_PRIVATE)
+    }
+    private val stationPrefs: SharedPreferences by lazy {
+        appContext.getSharedPreferences(STATION_PREFS, Context.MODE_PRIVATE)
+    }
+
+    // ── MQTT Broker 配置 ──────────────────────────────────────────
+
+    fun getMqttBrokerConfig(): MqttBrokerConfig = MqttBrokerConfig(
+        brokerIp = securePrefs.getString("broker_ip", MqttBrokerConfig.DEFAULT_BROKER_IP)
+            ?: MqttBrokerConfig.DEFAULT_BROKER_IP,
+        brokerPort = securePrefs.getInt("broker_port", MqttBrokerConfig.DEFAULT_BROKER_PORT),
+        username = securePrefs.getString("username", MqttBrokerConfig.DEFAULT_USERNAME)
+            ?: MqttBrokerConfig.DEFAULT_USERNAME,
+        password = securePrefs.getString("password", MqttBrokerConfig.DEFAULT_PASSWORD)
+            ?: MqttBrokerConfig.DEFAULT_PASSWORD,
+        clientId = securePrefs.getString("client_id", "") ?: ""
+    )
+
+    fun saveMqttBrokerConfig(config: MqttBrokerConfig) {
+        securePrefs.edit().apply {
+            putString("broker_ip", config.brokerIp.trim())
+            putInt("broker_port", config.brokerPort.coerceIn(1, 65535))
+            putString("username", config.username)
+            putString("password", config.password)
+            putString("client_id", config.clientId.trim())
+            apply()
+        }
+    }
+
+    // ── 站点与通知配置 ────────────────────────────────────────────
+
+    fun getStationConfig(): StationConfig = StationConfig(
+        englishName = debugPrefs.getString("prefix_name", "home") ?: "home",
+        chineseName = debugPrefs.getString("station_chinese_name", "工厂之家") ?: "工厂之家",
+        showNotificationPopup = debugPrefs.getBoolean("show_notification_popup", true),
+        useNotificationSound = debugPrefs.getBoolean("use_notification_sound", true),
+        useGpsPositioning = debugPrefs.getBoolean("use_gps_positioning", true)
+    )
+
+    fun saveStationConfig(config: StationConfig, clearMqttDebugging: Boolean = false) {
+        debugPrefs.edit().apply {
+            putString("prefix_name", config.englishName.trim().ifEmpty { "home" })
+            putString("station_chinese_name", config.chineseName.trim().ifEmpty { "工厂之家" })
+            putBoolean("show_notification_popup", config.showNotificationPopup)
+            putBoolean("use_notification_sound", config.useNotificationSound)
+            putBoolean("use_gps_positioning", config.useGpsPositioning)
+            if (clearMqttDebugging) {
+                putBoolean("mqtt_debugging_active", false)
+            }
+            apply()
+        }
+    }
+
+    fun isNotificationPopupEnabled(): Boolean =
+        debugPrefs.getBoolean("show_notification_popup", true)
+
+    fun isNotificationSoundEnabled(): Boolean =
+        debugPrefs.getBoolean("use_notification_sound", true)
+
+    fun isGpsPositioningEnabled(): Boolean =
+        debugPrefs.getBoolean("use_gps_positioning", true)
+
+    // ── 热脉冲 MQTT 调试状态 ──────────────────────────────────────
+
+    fun isMqttDebuggingActive(): Boolean =
+        debugPrefs.getBoolean("mqtt_debugging_active", false)
+
+    fun getActiveSensorPrefix(defaultPrefix: String): String =
+        debugPrefs.getString("active_sensor_prefix", defaultPrefix) ?: defaultPrefix
+
+    fun getMqttDebugInterval(): Int =
+        debugPrefs.getInt("mqtt_debug_interval", 1)
+
+    fun setMqttDebugInterval(intervalSec: Int) {
+        debugPrefs.edit().putInt("mqtt_debug_interval", intervalSec).apply()
+    }
+
+    fun saveMqttDebuggingState(active: Boolean, prefix: String?, intervalSec: Int? = null) {
+        debugPrefs.edit().apply {
+            putBoolean("mqtt_debugging_active", active)
+            putString("active_sensor_prefix", prefix)
+            if (intervalSec != null) putInt("mqtt_debug_interval", intervalSec)
+            apply()
+        }
+    }
+
+    // ── 摄像头巡视与突变检测配置 ──────────────────────────────────
+
+    fun getCameraMutationConfig(): CameraMutationConfig = CameraMutationConfig(
+        enabled = debugPrefs.getBoolean("mut_enable", false),
+        intervalSec = debugPrefs.getInt("mut_interval_sec", 10).coerceIn(5, 300),
+        blockThreshPct = debugPrefs.getInt("mut_block_thresh_pct", 15).coerceIn(5, 50),
+        minBlocks = debugPrefs.getInt("mut_min_blocks", 3).coerceIn(1, 32)
+    )
+
+    fun saveCameraMutationConfig(config: CameraMutationConfig) {
+        debugPrefs.edit().apply {
+            putBoolean("mut_enable", config.enabled)
+            putInt("mut_interval_sec", config.intervalSec.coerceIn(5, 300))
+            putInt("mut_block_thresh_pct", config.blockThreshPct.coerceIn(5, 50))
+            putInt("mut_min_blocks", config.minBlocks.coerceIn(1, 32))
+            apply()
+        }
+    }
+
+    // ── 继电器采样参数（卸载时长 + 水泵时长）────────────────────────
+
+    fun getRelaySamplingParams(): RelaySamplingParams {
+        val d1 = stationPrefs.getInt("duration_ch1", 90).coerceIn(RelaySamplingParams.MIN_DURATION_MIN, RelaySamplingParams.MAX_DURATION_MIN)
+        val d2 = stationPrefs.getInt("duration_ch2", 120).coerceIn(RelaySamplingParams.MIN_DURATION_MIN, RelaySamplingParams.MAX_DURATION_MIN)
+        val d3 = stationPrefs.getInt("duration_ch3", 40).coerceIn(RelaySamplingParams.MIN_DURATION_MIN, RelaySamplingParams.MAX_DURATION_MIN)
+        val p1 = stationPrefs.getInt("pump_time_ch1", stationPrefs.getInt("channel1_time", 10))
+            .coerceIn(RelaySamplingParams.MIN_PUMP_SEC, RelaySamplingParams.MAX_PUMP_SEC)
+        val p2 = stationPrefs.getInt("pump_time_ch2", stationPrefs.getInt("channel2_time", 10))
+            .coerceIn(RelaySamplingParams.MIN_PUMP_SEC, RelaySamplingParams.MAX_PUMP_SEC)
+        val p3 = stationPrefs.getInt("pump_time_ch3", stationPrefs.getInt("channel3_time", 10))
+            .coerceIn(RelaySamplingParams.MIN_PUMP_SEC, RelaySamplingParams.MAX_PUMP_SEC)
+        return RelaySamplingParams(
+            durationMinutes = listOf(d1, d2, d3),
+            pumpTimeSeconds = listOf(p1, p2, p3)
+        )
+    }
+
+    fun saveRelaySamplingParams(params: RelaySamplingParams) {
+        val d = params.durationMinutes
+        val p = params.pumpTimeSeconds
+        stationPrefs.edit().apply {
+            putInt("duration_ch1", d.getOrElse(0) { 90 }.coerceIn(RelaySamplingParams.MIN_DURATION_MIN, RelaySamplingParams.MAX_DURATION_MIN))
+            putInt("duration_ch2", d.getOrElse(1) { 120 }.coerceIn(RelaySamplingParams.MIN_DURATION_MIN, RelaySamplingParams.MAX_DURATION_MIN))
+            putInt("duration_ch3", d.getOrElse(2) { 40 }.coerceIn(RelaySamplingParams.MIN_DURATION_MIN, RelaySamplingParams.MAX_DURATION_MIN))
+            putInt("pump_time_ch1", p.getOrElse(0) { 10 }.coerceIn(RelaySamplingParams.MIN_PUMP_SEC, RelaySamplingParams.MAX_PUMP_SEC))
+            putInt("pump_time_ch2", p.getOrElse(1) { 10 }.coerceIn(RelaySamplingParams.MIN_PUMP_SEC, RelaySamplingParams.MAX_PUMP_SEC))
+            putInt("pump_time_ch3", p.getOrElse(2) { 10 }.coerceIn(RelaySamplingParams.MIN_PUMP_SEC, RelaySamplingParams.MAX_PUMP_SEC))
+            apply()
+        }
+    }
+}

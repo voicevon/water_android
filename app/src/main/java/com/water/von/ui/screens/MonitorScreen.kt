@@ -188,7 +188,7 @@ fun MonitorScreen(viewModel: MonitorViewModel = viewModel()) {
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Button(
-                            onClick = { viewModel.takePhoto(context) },
+                            onClick = { viewModel.takePhoto() },
                             enabled = !isTakingPhoto,
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                             modifier = Modifier.height(30.dp),
@@ -212,7 +212,7 @@ fun MonitorScreen(viewModel: MonitorViewModel = viewModel()) {
                     }
                 } else {
                     PhotoPlaceholder(
-                        onTakePhoto = { viewModel.takePhoto(context) },
+                        onTakePhoto = { viewModel.takePhoto() },
                         isTakingPhoto = isTakingPhoto
                     )
                 }

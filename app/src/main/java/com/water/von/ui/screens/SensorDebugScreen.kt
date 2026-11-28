@@ -1,33 +1,28 @@
 package com.water.von.ui.screens
 
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalDensity
 import android.Manifest
+import android.app.Activity
 import android.content.pm.ActivityInfo
-import android.bluetooth.BluetoothAdapter
-import android.bluetooth.BluetoothManager
-import android.bluetooth.le.BluetoothLeScanner
-import android.bluetooth.le.ScanCallback
-import android.bluetooth.le.ScanFilter
-import android.bluetooth.le.ScanResult
-import android.bluetooth.le.ScanSettings
-import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
-import android.util.Log
-import android.widget.Toast
+import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -35,117 +30,108 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.verticalScroll
-// 移除不存在的 LineChart 导入
-import com.water.von.ui.components.MultiLineChart
-import com.water.von.ui.components.SensorDataPoint
-import com.water.von.utils.DataProcessor
-import com.water.von.data.SensorChannel
-import com.water.von.data.SensorState
-import androidx.compose.runtime.collectAsState
-import com.water.von.service.MqttService
-import com.water.von.utils.MqttTopics
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.water.von.data.AppStateRepository
+import com.water.von.data.ProbeType
+import com.water.von.data.ThermalChannelPoint
+import com.water.von.data.ThermalCyclePoint
+import com.water.von.data.ThermalState
+import com.water.von.ui.components.ThermalCycleTripleChart
+import com.water.von.ui.viewmodel.SensorDebugViewModel
+import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SensorDebugScreen(
-    onDismissRequest: () -> Unit
+    onDismissRequest: () -> Unit,
+    viewModel: SensorDebugViewModel = viewModel()
 ) {
     val context = LocalContext.current
-    val sp = remember { context.getSharedPreferences("mqtt_debug_config", Context.MODE_PRIVATE) }
-    
+
     var hasPermissions by remember { mutableStateOf(false) }
-    var debugMode by remember { mutableStateOf("BLE") } // "BLE" or "MQTT"
-    
-    val isMqttStarted by MqttService.isMqttDebuggingActive.collectAsState()
-    val activeInterval by MqttService.mqttDebugInterval.collectAsState()
-    val isMqttConnected by MqttService.isConnected.collectAsState()
-    val isBleScanning by MqttService.isBleScanning.collectAsState()
-    
-    var prefixName by remember { mutableStateOf("home") }
-    var selectedInterval by remember { mutableStateOf(sp.getInt("mqtt_debug_interval", 1)) }
-    
-    // 当 MQTT 调试处于启动状态时，强制界面时间显示与 Service 的真实运行时间同步，防止跳变
-    LaunchedEffect(isMqttStarted, activeInterval) {
-        if (isMqttStarted) {
-            selectedInterval = activeInterval
-        }
+    var debugMode by remember { mutableStateOf("BLE") }
+    var selectedChannel by remember { mutableStateOf(0) }
+    var inspectedCycleIndex by remember { mutableStateOf<Int?>(null) }
+
+    // 切换模式或通道时清除历史准星，回到最新轮
+    LaunchedEffect(debugMode, selectedChannel) {
+        inspectedCycleIndex = null
     }
 
-    
-    // BLE 模式的全局数据状态绑定
-    val bleDataSensor1 by MqttService.debugDataPointsBle[0].collectAsState()
-    val bleDataSensor2 by MqttService.debugDataPointsBle[1].collectAsState()
-    val bleDataSensor3 by MqttService.debugDataPointsBle[2].collectAsState()
-    val bleDataAll = remember(bleDataSensor1, bleDataSensor2, bleDataSensor3) {
-        arrayOf(bleDataSensor1, bleDataSensor2, bleDataSensor3)
+    val isMqttStarted by viewModel.isMqttStarted.collectAsState()
+    val activeInterval by viewModel.activeInterval.collectAsState()
+    val selectedInterval by viewModel.selectedInterval.collectAsState()
+    val latestThermalFrame by viewModel.latestThermalFrame.collectAsState()
+    val activeAlarms by viewModel.activeAlarms.collectAsState()
+
+    LaunchedEffect(isMqttStarted, activeInterval) {
+        if (isMqttStarted) viewModel.syncIntervalFromActive(activeInterval)
     }
-    val packetCountBle by MqttService.debugPacketCountBle.collectAsState()
-    
-    // MQTT 模式的全局数据状态绑定
-    val packetCountMqtt by MqttService.debugPacketCount.collectAsState()
-    
-    var selectedChannel by remember { mutableStateOf(0) }
-    
+
+    val bleLive0 by viewModel.debugDataPointsBle[0].collectAsState()
+    val bleLive1 by viewModel.debugDataPointsBle[1].collectAsState()
+    val bleLive2 by viewModel.debugDataPointsBle[2].collectAsState()
+    val bleLiveAll = remember(bleLive0, bleLive1, bleLive2) { arrayOf(bleLive0, bleLive1, bleLive2) }
+    val packetCountBle by viewModel.packetCountBle.collectAsState()
+
+    val mqttLive0 by viewModel.debugDataPoints[0].collectAsState()
+    val mqttLive1 by viewModel.debugDataPoints[1].collectAsState()
+    val mqttLive2 by viewModel.debugDataPoints[2].collectAsState()
+    val mqttLiveAll = remember(mqttLive0, mqttLive1, mqttLive2) { arrayOf(mqttLive0, mqttLive1, mqttLive2) }
+    val packetCountMqtt by viewModel.packetCountMqtt.collectAsState()
+
+    val bleCycles0 by viewModel.cyclePointsBle[0].collectAsState()
+    val bleCycles1 by viewModel.cyclePointsBle[1].collectAsState()
+    val bleCycles2 by viewModel.cyclePointsBle[2].collectAsState()
+    val bleCyclesAll = remember(bleCycles0, bleCycles1, bleCycles2) { arrayOf(bleCycles0, bleCycles1, bleCycles2) }
+
+    val mqttCycles0 by viewModel.cyclePointsMqtt[0].collectAsState()
+    val mqttCycles1 by viewModel.cyclePointsMqtt[1].collectAsState()
+    val mqttCycles2 by viewModel.cyclePointsMqtt[2].collectAsState()
+    val mqttCyclesAll = remember(mqttCycles0, mqttCycles1, mqttCycles2) { arrayOf(mqttCycles0, mqttCycles1, mqttCycles2) }
+
     var currentTimeString by remember { mutableStateOf("") }
     LaunchedEffect(Unit) {
-        val sdf = java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault())
+        val sdf = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
         while (true) {
-            currentTimeString = sdf.format(java.util.Date())
-            kotlinx.coroutines.delay(5000L)
+            currentTimeString = sdf.format(Date())
+            delay(5000L)
         }
     }
-    
-    val maxPoints = 1020
 
-    // 以 collectAsState 响应式订阅 debugDataPoints (MutableStateFlow)
-    val mqttDataSensor1 by MqttService.debugDataPoints[0].collectAsState()
-    val mqttDataSensor2 by MqttService.debugDataPoints[1].collectAsState()
-    val mqttDataSensor3 by MqttService.debugDataPoints[2].collectAsState()
-    val mqttDataAll = remember(mqttDataSensor1, mqttDataSensor2, mqttDataSensor3) {
-        arrayOf(mqttDataSensor1, mqttDataSensor2, mqttDataSensor3)
+    val activeLiveAll = if (debugMode == "MQTT") mqttLiveAll else bleLiveAll
+    val activeCyclesAll = if (debugMode == "MQTT") mqttCyclesAll else bleCyclesAll
+    val currentLivePoint = activeLiveAll[selectedChannel].lastOrNull() ?: ThermalChannelPoint()
+    val currentCycles = activeCyclesAll[selectedChannel]
+    val rxCount = if (debugMode == "MQTT") packetCountMqtt else packetCountBle
+
+    val displayCycle: ThermalCyclePoint? = remember(currentCycles, inspectedCycleIndex) {
+        if (currentCycles.isEmpty()) null
+        else inspectedCycleIndex?.let { currentCycles.getOrNull(it) } ?: currentCycles.last()
+    }
+    val displayCycleOrdinal: Int = remember(currentCycles, inspectedCycleIndex) {
+        if (currentCycles.isEmpty()) 0
+        else (inspectedCycleIndex?.coerceIn(0, currentCycles.lastIndex) ?: currentCycles.lastIndex) + 1
     }
 
-    val latestPoint = if (debugMode == "MQTT") {
-        mqttDataAll[selectedChannel].lastOrNull() ?: SensorDataPoint(0, 0, 0, 0)
-    } else {
-        bleDataAll[selectedChannel].lastOrNull() ?: SensorDataPoint(0, 0, 0, 0)
-    }
-
-    val currentPoints = if (debugMode == "MQTT") {
-        mqttDataAll[selectedChannel]
-    } else {
-        bleDataAll[selectedChannel]
-    }
-
-    val rxCount = if (debugMode == "MQTT") {
-        packetCountMqtt
-    } else {
-        packetCountBle
-    }
-
-    val useGps = remember { sp.getBoolean("use_gps_positioning", true) }
-
+    val useGps = remember { viewModel.useGpsPositioning }
     val requiredPermissions = remember(useGps) {
-        val list = mutableListOf<String>()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            list.add(Manifest.permission.BLUETOOTH_SCAN)
-            list.add(Manifest.permission.BLUETOOTH_CONNECT)
-            if (useGps) {
-                list.add(Manifest.permission.ACCESS_FINE_LOCATION)
-                list.add(Manifest.permission.ACCESS_COARSE_LOCATION)
+        buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                add(Manifest.permission.BLUETOOTH_SCAN)
+                add(Manifest.permission.BLUETOOTH_CONNECT)
+            } else {
+                add(Manifest.permission.BLUETOOTH)
+                add(Manifest.permission.BLUETOOTH_ADMIN)
             }
-        } else {
-            list.add(Manifest.permission.BLUETOOTH)
-            list.add(Manifest.permission.BLUETOOTH_ADMIN)
             if (useGps) {
-                list.add(Manifest.permission.ACCESS_FINE_LOCATION)
-                list.add(Manifest.permission.ACCESS_COARSE_LOCATION)
+                add(Manifest.permission.ACCESS_FINE_LOCATION)
+                add(Manifest.permission.ACCESS_COARSE_LOCATION)
             }
-        }
-        list.toTypedArray()
+        }.toTypedArray()
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -158,43 +144,27 @@ fun SensorDebugScreen(
         val allGranted = requiredPermissions.all {
             ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
         }
-        if (!allGranted) {
-            permissionLauncher.launch(requiredPermissions)
-        } else {
-            hasPermissions = true
-        }
-        
-        prefixName = sp.getString("prefix_name", "home") ?: "home"
+        if (!allGranted) permissionLauncher.launch(requiredPermissions) else hasPermissions = true
     }
 
-    // 前台防休眠机制
-    val activity = context as? android.app.Activity
+    val activity = context as? Activity
     DisposableEffect(activity) {
         val originalOrientation = activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-        onDispose {
-            activity?.requestedOrientation = originalOrientation
-        }
+        onDispose { activity?.requestedOrientation = originalOrientation }
     }
-
     DisposableEffect(Unit) {
-        activity?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        onDispose {
-            activity?.window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        }
+        activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        onDispose { activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
     }
-
     DisposableEffect(hasPermissions, debugMode) {
         val modeOnStart = debugMode
         if (hasPermissions && modeOnStart == "BLE") {
-            MqttService.startBleScan(context)
-            Log.d("SensorDebug", "Sent start BLE Scan Intent to service")
+            viewModel.startBleScan()
         }
-
         onDispose {
             if (modeOnStart == "BLE") {
-                MqttService.stopBleScan(context)
-                Log.d("SensorDebug", "Sent stop BLE Scan Intent to service")
+                viewModel.stopBleScan()
             }
         }
     }
@@ -211,7 +181,7 @@ fun SensorDebugScreen(
                 TopAppBar(
                     title = {
                         Text(
-                            text = "传感器调试",
+                            text = "热脉冲周期特征监控",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
@@ -237,29 +207,19 @@ fun SensorDebugScreen(
                     )
                 )
 
-                // 包含 BLE广播、MQTT网络、参数 三个选项卡
                 PrimaryTabRow(
-                    selectedTabIndex = when (debugMode) {
-                        "BLE" -> 0
-                        "MQTT" -> 1
-                        else -> 2
-                    },
+                    selectedTabIndex = if (debugMode == "BLE") 0 else 1,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Tab(
                         selected = debugMode == "BLE",
                         onClick = { debugMode = "BLE" },
-                        text = { Text("BLE", fontWeight = FontWeight.Bold, textAlign = TextAlign.Center) }
+                        text = { Text("BLE 广播", fontWeight = FontWeight.Bold, textAlign = TextAlign.Center) }
                     )
                     Tab(
                         selected = debugMode == "MQTT",
                         onClick = { debugMode = "MQTT" },
-                        text = { Text("MQTT", fontWeight = FontWeight.Bold, textAlign = TextAlign.Center) }
-                    )
-                    Tab(
-                        selected = debugMode == "参数",
-                        onClick = { debugMode = "参数" },
-                        text = { Text("参数", fontWeight = FontWeight.Bold, textAlign = TextAlign.Center) }
+                        text = { Text("MQTT 网络", fontWeight = FontWeight.Bold, textAlign = TextAlign.Center) }
                     )
                 }
 
@@ -267,231 +227,157 @@ fun SensorDebugScreen(
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text("等待蓝牙和定位权限授权...")
                     }
-                } else if (debugMode == "参数") {
-                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        ParametersPanel(context, sp)
-                    }
                 } else {
-                    val scrollState = rememberScrollState()
                     Column(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
-                            .padding(16.dp)
-                            .verticalScroll(scrollState)
+                            .padding(12.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        // Channel Selector
+                        // 1. 通道选择器 + 实时状态
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceEvenly
-                        ) {
-                            listOf("#1", "#2", "#3").forEachIndexed { index, name ->
-                                val isWaterDetected = if (debugMode == "MQTT") {
-                                    mqttDataAll[index].lastOrNull()?.hasWaterRemote == true
-                                } else {
-                                    bleDataAll[index].lastOrNull()?.hasWaterRemote == true
-                                }
-                                val dotColor = if (isWaterDetected) Color.Red else Color(0xFF4CAF50)
-
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    RadioButton(
-                                        selected = selectedChannel == index,
-                                        onClick = { 
-                                            selectedChannel = index
-                                        },
-                                        modifier = Modifier.padding(end = 0.dp).size(24.dp)
-                                    )
-                                    Text(
-                                        name,
-                                        fontWeight = if (selectedChannel == index) FontWeight.Bold else FontWeight.Normal,
-                                        fontSize = 12.sp,
-                                        color = dotColor,
-                                        modifier = Modifier.padding(start = 4.dp)
-                                    )
-                                }
-                            }
-                        }
-
-                        val activeAlarms by MqttService.activeAlarmsState.collectAsState()
-                        if (activeAlarms.isNotEmpty()) {
-                            Button(
-                                onClick = { MqttService.clearAlarms(context) },
-                                colors = ButtonDefaults.buttonColors(containerColor = Color.Red),
-                                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
-                            ) {
-                                Text("消除警报 (${activeAlarms.sorted().joinToString("，") { "传感器$it" }})", fontWeight = FontWeight.Bold)
-                            }
-                        }
-
-                        Card(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 16.dp),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    ChannelValueCard(
-                                        label = "原始值",
-                                        value = latestPoint.ch0,
-                                        color = Color(0xFFD4AF37),
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    ChannelValueCard(
-                                        label = "滤波值",
-                                        value = latestPoint.ch1,
-                                        color = Color(0xFF4CAF50),
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    ChannelValueCard(
-                                        label = "基准线",
-                                        value = latestPoint.ch2,
-                                        color = Color(0xFF2196F3),
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    ChannelValueCard(
-                                        label = "触发阈值",
-                                        value = latestPoint.ch3,
-                                        color = Color.Red,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                            }
-                        }
-
-                        // 状态、有效数据量与接收计数器合并为一行，各指标采用两行垂直排列
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 8.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            // 1. 本地状态
-                            val localColor = if (latestPoint.hasWater) Color.Red else Color(0xFF4CAF50)
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(6.dp)
-                                            .background(localColor, shape = androidx.compose.foundation.shape.CircleShape)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = "本地",
-                                        fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f),
-                                        fontWeight = FontWeight.Medium
-                                    )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                listOf("CH1", "CH2", "CH3").forEachIndexed { index, name ->
+                                    val livePt = activeLiveAll[index].lastOrNull()
+                                    val stateColor = thermalStateColor(livePt?.state ?: ThermalState.WAIT)
+                                    val heatMark = if (livePt?.heating == true) "🔥" else ""
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.clickable { selectedChannel = index }
+                                    ) {
+                                        RadioButton(
+                                            selected = selectedChannel == index,
+                                            onClick = { selectedChannel = index },
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                        Text(
+                                            text = "$name$heatMark",
+                                            fontWeight = if (selectedChannel == index) FontWeight.Bold else FontWeight.Normal,
+                                            fontSize = 12.sp,
+                                            color = stateColor,
+                                            modifier = Modifier.padding(start = 3.dp)
+                                        )
+                                    }
                                 }
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = if (latestPoint.hasWater) "有水" else "无水",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = localColor
-                                )
                             }
+                            val liveTempStr = currentLivePoint.tempC?.let { String.format(Locale.US, "%.2f℃", it) } ?: "--"
+                            Text(
+                                text = "实时 $liveTempStr",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace,
+                                color = if (currentLivePoint.heating) Color(0xFFDC2626) else MaterialTheme.colorScheme.primary
+                            )
+                        }
 
-                            // 2. 远程状态
-                            val remoteColor = if (latestPoint.hasWaterRemote) Color.Red else Color(0xFF4CAF50)
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(6.dp)
-                                            .background(remoteColor, shape = androidx.compose.foundation.shape.CircleShape)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = "远程",
-                                        fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f),
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                }
-                                Spacer(modifier = Modifier.height(2.dp))
+                        if (activeAlarms.isNotEmpty()) {
+                            Button(
+                                onClick = { viewModel.clearAlarms() },
+                                colors = ButtonDefaults.buttonColors(containerColor = Color.Red),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
                                 Text(
-                                    text = if (latestPoint.hasWaterRemote) "有水" else "无水",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = remoteColor
-                                )
-                            }
-
-                            // 3. 窗口宽度 / 数据量
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(
-                                    text = "数据",
-                                    fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f),
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = "${currentPoints.size} / $maxPoints",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onBackground
-                                )
-                            }
-
-                            // 4. RX 计数器
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(
-                                    text = "RX",
-                                    fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = String.format(java.util.Locale.US, "%,d", rxCount),
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary
+                                    "消除警报 (${activeAlarms.sorted().joinToString("，") { "CH$it" }})",
+                                    fontWeight = FontWeight.Bold
                                 )
                             }
                         }
+
+                        // 2. 顶部衰减比计算公式卡片（支持显示准星选中的历史轮次）
+                        CycleFormulaCard(
+                            channelIndex = selectedChannel,
+                            cycle = displayCycle,
+                            cycleOrdinal = displayCycleOrdinal,
+                            totalCycles = currentCycles.size,
+                            isInspectingHistory = inspectedCycleIndex != null,
+                            livePoint = currentLivePoint,
+                            onResetToLatest = { inspectedCycleIndex = null }
+                        )
+
+                        // 3. 状态提示行
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .background(thermalStateColor(currentLivePoint.state), shape = CircleShape)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = if (currentCycles.isNotEmpty()) "轻点或拖动曲线查任意周期" else "等待固件完成首个脉冲周期",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Text(
+                                text = "周期 ${currentCycles.size}/${AppStateRepository.MAX_CYCLE_POINTS} · RX $rxCount",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+
+                        // 4. 三联对齐周期特征主图（温度 + 温降 + 衰减比）
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(330.dp)
-                                .padding(bottom = 16.dp)
-                                .background(Color.Black)
+                                .height(430.dp)
+                                .background(Color(0xFF0F172A), RoundedCornerShape(8.dp))
                         ) {
-                            if (currentPoints.isEmpty()) {
-                                Text("等待数据传入...", modifier = Modifier.align(Alignment.Center))
+                            if (currentCycles.isEmpty()) {
+                                Column(
+                                    modifier = Modifier.align(Alignment.Center).padding(16.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "等待 CH${selectedChannel + 1} 首轮脉冲周期结算...",
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp
+                                    )
+                                    val statusHint = when {
+                                        currentLivePoint.tempC == null -> "尚未收到传感器温度帧"
+                                        currentLivePoint.heating -> String.format(
+                                            Locale.US,
+                                            "当前实时温度 %.2f℃ · 🔥 正在加热脉冲中",
+                                            currentLivePoint.tempC
+                                        )
+                                        else -> String.format(
+                                            Locale.US,
+                                            "当前实时温度 %.2f℃ · 冷却/轮巡等待中",
+                                            currentLivePoint.tempC
+                                        )
+                                    }
+                                    Text(text = statusHint, color = Color.LightGray, fontSize = 12.sp)
+                                }
                             } else {
-                                MultiLineChart(
-                                    dataPoints = currentPoints,
+                                ThermalCycleTripleChart(
+                                    cycles = currentCycles,
+                                    selectedIndex = inspectedCycleIndex,
+                                    onSelectIndex = { idx -> inspectedCycleIndex = idx },
                                     modifier = Modifier.fillMaxSize()
                                 )
                             }
                         }
 
-                        // MQTT 专属的调试控制器，挪到折线图下方展示，以统一 BLE/MQTT 上部结构
+                        // 5. MQTT 模式启停控制
                         if (debugMode == "MQTT") {
-                            Spacer(modifier = Modifier.height(8.dp))
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(bottom = 8.dp),
+                                modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
@@ -499,76 +385,47 @@ fun SensorDebugScreen(
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     RadioButton(
                                         selected = selectedInterval == 1,
-                                        onClick = { 
-                                            if (!isMqttStarted) {
-                                                selectedInterval = 1 
-                                                sp.edit().putInt("mqtt_debug_interval", 1).apply()
-                                            }
-                                        },
+                                        onClick = { viewModel.setSelectedInterval(1) },
                                         enabled = !isMqttStarted
                                     )
-                                    Text(
-                                        "1秒", 
-                                        fontSize = 12.sp,
-                                        modifier = Modifier.clickable(enabled = !isMqttStarted) { 
-                                            selectedInterval = 1 
-                                            sp.edit().putInt("mqtt_debug_interval", 1).apply()
-                                        },
-                                        color = if (!isMqttStarted) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.38f)
-                                    )
+                                    Text("1秒", fontSize = 12.sp)
                                     Spacer(modifier = Modifier.width(16.dp))
                                     RadioButton(
                                         selected = selectedInterval == 60,
-                                        onClick = { 
-                                            if (!isMqttStarted) {
-                                                selectedInterval = 60 
-                                                sp.edit().putInt("mqtt_debug_interval", 60).apply()
-                                            }
-                                        },
+                                        onClick = { viewModel.setSelectedInterval(60) },
                                         enabled = !isMqttStarted
                                     )
-                                    Text(
-                                        "60秒", 
-                                        fontSize = 12.sp,
-                                        modifier = Modifier.clickable(enabled = !isMqttStarted) { 
-                                            selectedInterval = 60 
-                                            sp.edit().putInt("mqtt_debug_interval", 60).apply()
-                                        },
-                                        color = if (!isMqttStarted) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.38f)
-                                    )
+                                    Text("60秒", fontSize = 12.sp)
                                 }
                             }
 
                             Button(
-                                onClick = { 
-                                    if (!isMqttStarted) {
-                                        val sp = context.getSharedPreferences("mqtt_debug_config", Context.MODE_PRIVATE)
-                                        prefixName = sp.getString("prefix_name", "home") ?: "home"
-                                        MqttService.startMqttDebugging(context, prefixName, selectedInterval)
-                                    } else {
-                                        MqttService.stopMqttDebugging(context)
-                                    }
-                                },
-                                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                                onClick = { viewModel.toggleMqttDebugging() },
+                                modifier = Modifier.fillMaxWidth(),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = if (isMqttStarted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
                                 )
                             ) {
-                                Text(if (isMqttStarted) "停止 MQTT 调试" else "开始 MQTT 调试", fontWeight = FontWeight.Bold)
+                                Text(
+                                    if (isMqttStarted) "停止 MQTT 上报" else "开始 MQTT 上报 (${selectedInterval}s)",
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(8.dp))
                         Button(
-                            onClick = { MqttService.clearHistory(context) },
+                            onClick = {
+                                inspectedCycleIndex = null
+                                viewModel.clearHistory()
+                            },
                             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                             modifier = Modifier
                                 .align(Alignment.CenterHorizontally)
-                                .width(120.dp)
+                                .width(130.dp)
                                 .height(36.dp),
                             contentPadding = PaddingValues(0.dp)
                         ) {
-                            Text("清空历史数据", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text("清空历史曲线", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -578,135 +435,150 @@ fun SensorDebugScreen(
 }
 
 @Composable
-fun ChannelValueCard(
-    label: String,
-    value: Int,
-    color: Color,
-    modifier: Modifier = Modifier
+private fun CycleFormulaCard(
+    channelIndex: Int,
+    cycle: ThermalCyclePoint?,
+    cycleOrdinal: Int,
+    totalCycles: Int,
+    isInspectingHistory: Boolean,
+    livePoint: ThermalChannelPoint,
+    onResetToLatest: () -> Unit
 ) {
-    Surface(
-        modifier = modifier,
-        color = color.copy(alpha = 0.08f),
-        shape = RoundedCornerShape(8.dp),
-        border = androidx.compose.foundation.BorderStroke(1.dp, color.copy(alpha = 0.25f))
+    val state = cycle?.state ?: livePoint.state
+    val stateColor = thermalStateColor(state)
+    val probe = cycle?.probeType ?: livePoint.probeType
+    val stageLabels = if (probe == ProbeType.CERAMIC) {
+        Triple("T10", "T30", "T60")
+    } else {
+        Triple("Tpk", "T10", "T30")
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        border = BorderStroke(1.dp, stateColor.copy(alpha = 0.35f))
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Text(
-                text = label,
-                fontWeight = FontWeight.Bold,
-                color = color,
-                fontSize = 11.sp
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = String.format(java.util.Locale.US, "%,d", value),
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold,
-                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-                maxLines = 1,
-                softWrap = false
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = if (cycle != null) "CH${channelIndex + 1} · 第 #$cycleOrdinal/$totalCycles 轮" else "CH${channelIndex + 1} · 暂无周期",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                    )
+                    Surface(
+                        color = stateColor.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(4.dp)
+                    ) {
+                        Text(
+                            text = "${state.chineseName} (${probe.chineseName})",
+                            color = stateColor,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+
+                if (isInspectingHistory) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.clickable(onClick = onResetToLatest)
+                    ) {
+                        Text(
+                            text = "回到最新",
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+            }
+
+            if (cycle != null) {
+                val fT0 = cycle.t0?.let { String.format(Locale.US, "%.2f", it) } ?: "--"
+                val fTs = cycle.tStart?.let { String.format(Locale.US, "%.2f", it) } ?: "--"
+                val fTm = cycle.tMid?.let { String.format(Locale.US, "%.2f", it) } ?: "--"
+                val fTe = cycle.tEnd?.let { String.format(Locale.US, "%.2f", it) } ?: "--"
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    TempChip("T0", "$fT0℃", Color(0xFF64748B))
+                    TempChip(stageLabels.first, "$fTs℃", Color(0xFFDC2626))
+                    TempChip(stageLabels.second, "$fTm℃", Color(0xFFEA580C))
+                    TempChip(stageLabels.third, "$fTe℃", Color(0xFF0284C7))
+                }
+
+                val ratioStr = cycle.coolRatio?.let { String.format(Locale.US, "%.1f%%", it * 100f) } ?: "--"
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = String.format(
+                            Locale.US,
+                            "ΔT1(%.2f℃) ÷ ΔT2(%.2f℃) = %s   [有液>%.0f%% / 空管<%.0f%%]",
+                            cycle.dropMid,
+                            cycle.dropEnd,
+                            ratioStr,
+                            cycle.ratioLiquid * 100f,
+                            cycle.ratioEmpty * 100f
+                        ),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                    )
+                }
+            } else {
+                Text(
+                    text = String.format(
+                        Locale.US,
+                        "等待首轮加热冷却结束（阈值：有液 >%.0f%% / 空管 <%.0f%%）",
+                        livePoint.ratioLiquid * 100f,
+                        livePoint.ratioEmpty * 100f
+                    ),
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
 }
 
 @Composable
-fun ParametersPanel(context: Context, sp: android.content.SharedPreferences) {
-    val scrollState = rememberScrollState()
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(16.dp)
-            .verticalScroll(scrollState),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
+private fun TempChip(label: String, value: String, color: Color) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(text = label, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = color)
         Text(
-            text = "施密特触发器偏置值 (Offset) 设置",
-            fontSize = 14.sp,
+            text = value,
+            fontSize = 12.sp,
             fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(bottom = 4.dp)
+            fontFamily = FontFamily.Monospace
         )
-        
-        // 物理映射说明：
-        // 通道 1 对应 MqttService 中的索引 0
-        // 通道 2 对应 MqttService 中的索引 1
-        // 通道 3 对应 MqttService 中的索引 2
-        val channelMappings = listOf(
-            Triple(1, 0, "传感器 1"),
-            Triple(2, 1, "传感器 2"),
-            Triple(3, 2, "传感器 3")
-        )
-        
-        channelMappings.forEach { (uiNum, index, desc) ->
-            var offsetValue by remember { 
-                mutableStateOf(sp.getInt("channel_offset_$index", 50)) 
-            }
-            
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text(
-                            text = "通道 $uiNum",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 15.sp
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "物理映射: $desc",
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                        )
-                    }
-                    
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        IconButton(
-                            onClick = {
-                                if (offsetValue > -500) {
-                                    val newValue = offsetValue - 5
-                                    offsetValue = newValue
-                                    MqttService.updateChannelOffset(context, index, newValue)
-                                }
-                            }
-                        ) {
-                            Text("-", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                        }
-                        
-                        Text(
-                            text = String.format(java.util.Locale.US, "%,d", offsetValue),
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 12.dp)
-                        )
-                        
-                        IconButton(
-                            onClick = {
-                                if (offsetValue < 500) {
-                                    val newValue = offsetValue + 5
-                                    offsetValue = newValue
-                                    MqttService.updateChannelOffset(context, index, newValue)
-                                }
-                            }
-                        ) {
-                            Text("+", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                        }
-                    }
-                }
-            }
-        }
     }
+}
+
+private fun thermalStateColor(state: ThermalState): Color = when (state) {
+    ThermalState.LIQUID -> Color(0xFFDC2626)
+    ThermalState.EMPTY -> Color(0xFF16A34A)
+    ThermalState.WAIT -> Color(0xFFD97706)
+    ThermalState.FAULT -> Color(0xFF9333EA)
 }
