@@ -5,7 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.water.von.data.AppPreferences
 import com.water.von.data.AppStateRepository
-import com.water.von.data.CameraMutationConfig
+import com.water.von.data.PeriodicPhotoConfig
 import com.water.von.data.RelaySamplingParams
 import com.water.von.service.MqttService
 import com.water.von.utils.MqttTopics
@@ -32,8 +32,8 @@ class DeviceHubViewModel(application: Application) : AndroidViewModel(applicatio
     private val _relayParams = MutableStateFlow(prefs.getRelaySamplingParams())
     val relayParams: StateFlow<RelaySamplingParams> = _relayParams.asStateFlow()
 
-    private val _cameraConfig = MutableStateFlow(prefs.getCameraMutationConfig())
-    val cameraConfig: StateFlow<CameraMutationConfig> = _cameraConfig.asStateFlow()
+    private val _cameraConfig = MutableStateFlow(prefs.getPeriodicPhotoConfig())
+    val cameraConfig: StateFlow<PeriodicPhotoConfig> = _cameraConfig.asStateFlow()
 
     private val _isRebooting = MutableStateFlow(false)
     val isRebooting: StateFlow<Boolean> = _isRebooting.asStateFlow()
@@ -70,7 +70,7 @@ class DeviceHubViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun refreshLocalConfigs() {
         _relayParams.value = prefs.getRelaySamplingParams()
-        _cameraConfig.value = prefs.getCameraMutationConfig()
+        _cameraConfig.value = prefs.getPeriodicPhotoConfig()
     }
 
     fun triggerReboot(target: String): Boolean {

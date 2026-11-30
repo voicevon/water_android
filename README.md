@@ -7,7 +7,7 @@
 - **硬件设备工作台**：统一展示 Relay / Thermal Sensor / Camera 三节点健康状态，支持单节点及全站一键远程安全复位（统一控制平面 `water/{station}/control`）。
 - **继电器采样参数下发**：独立双 Tab 页面调整三通道药液卸载时长（10~480 分钟）与水泵运行时长（5~120 秒），一键同步至 `water/{station}/config/duration/+` 与 `pump_time/+`。
 - **热脉冲温度与衰减比监控**：支持 BLE 广播（14B 厂商包 `0xFFFF`）与 MQTT 网络（Thermal Pulse v2 JSON）双通道波形绘制（单通道双图 / 三通道对比）、状态边沿告警、TTS 语音循环播报与节流原子持久化。
-- **摄像头定时巡视与突变检测**：8×8 网格全局光照归一化突变检测（与 ESP32 端算法等价），支持定时巡视抓拍与入侵告警。
+- **摄像头定时巡视拍照**：支持按设定间隔（5~300 秒）周期下发抓拍指令并自动归档快照。
 - **本地沙盒归档与检索**：按日 JSONL 日志（`logs/log_yyyyMMdd.json`）与图片快照（`images/IMG_*.jpg`），自动清理 30 天前历史文件。
 - **后台常驻与 Doze 保活**：Android 14+ `specialUse` 前台服务 + 指数退避重连 + AlarmManager Doze 心跳（自动适配 Android 12+ 精确闹钟权限）+ Retained 告警断线补发。
 
@@ -31,9 +31,7 @@ app/src/main/java/com/water/von/
 │   ├── MqttBus.kt                   # 指令总线 SharedFlow
 │   ├── AlarmController.kt           # 边沿告警判定、系统通知与 TTS 播报
 │   ├── BleThermalScanner.kt         # BLE 0xFFFF 广播扫描与超时保护
-│   └── PeriodicPhotoController.kt   # 定时巡视抓拍与突变检测调度
-├── detection/
-│   └── MutationDetector.kt          # 8×8 网格归一化图像突变检测算法
+│   └── PeriodicPhotoController.kt   # 定时巡视抓拍与快照归档调度
 ├── ui/
 │   ├── main/                        # AppRoute 路由枚举、MainScreen 导航壳
 │   ├── viewmodel/                   # 全页面 ViewModel 与倒计时计算器
@@ -48,7 +46,7 @@ app/src/main/java/com/water/von/
 # 编译 Kotlin 源码
 .\gradlew.bat compileDebugKotlin
 
-# 运行单元测试（协议解码、突变算法、倒计时、告警边沿、日志编解码）
+# 运行单元测试（协议解码、倒计时、告警边沿、日志编解码）
 .\gradlew.bat test
 
 # 构建 Debug APK

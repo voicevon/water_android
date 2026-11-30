@@ -558,7 +558,7 @@
             <button class="screen-btn active" onclick="switchScreen('monitor', this)">1. 📊 采样监控 (原版主屏)</button>
             <button class="screen-btn" onclick="switchScreen('device_hub', this)">2. 🛠️ 硬件工作台 (新中枢)</button>
             <button class="screen-btn" onclick="switchScreen('sensor_debug', this)">3. 📈 传感器 AD 波形调试</button>
-            <button class="screen-btn" onclick="switchScreen('camera_settings', this)">4. 📷 摄像头突变配置</button>
+            <button class="screen-btn" onclick="switchScreen('camera_settings', this)">4. 📷 摄像头定时拍照</button>
             <button class="screen-btn" onclick="switchScreen('system_settings', this)">5. ⚙️ 系统网络设置</button>
         </div>
 
@@ -601,7 +601,7 @@
                             <div class="mock-menu-item" onclick="switchScreen('device_hub')" style="font-weight:700; color:#0284C7;">🛠️ 硬件工作台 (中枢)</div>
                             <div class="mock-menu-divider"></div>
                             <div class="mock-menu-item" onclick="switchScreen('sensor_debug')">📈 传感器 AD 波形调试</div>
-                            <div class="mock-menu-item" onclick="switchScreen('camera_settings')">📷 摄像头突变配置</div>
+                            <div class="mock-menu-item" onclick="switchScreen('camera_settings')">📷 摄像头定时拍照</div>
                             <div class="mock-menu-divider"></div>
                             <div class="mock-menu-item" onclick="switchScreen('system_settings')">⚙️ 系统综合设置</div>
                             <div class="mock-menu-item" onclick="alert('水文采样监控系统 V2.0\n技术支持：冯工\n电话：13306400990')">ℹ️ 关于本系统</div>
@@ -738,15 +738,15 @@
                     <!-- 节点 3：巡视抓拍相机 Camera -->
                     <div class="ui-card node-card camera">
                         <div class="ui-card-header">
-                            <span class="ui-card-title">📷 抓拍与突变入侵相机 (Camera)</span>
+                            <span class="ui-card-title">📷 巡视抓拍摄像头 (Camera)</span>
                             <span class="ui-badge badge-success">待命在线</span>
                         </div>
                         <div class="node-meta">
-                            <span>突变检测：<b>已开启 (8x8网格)</b></span>
+                            <span>定时巡视：<b>已开启</b></span>
                             <span>巡视频率：<b>每 10 秒 / 帧</b></span>
                         </div>
                         <div class="btn-row">
-                            <button class="ui-btn btn-primary" onclick="switchScreen('camera_settings')">⚙️ 突变配置</button>
+                            <button class="ui-btn btn-primary" onclick="switchScreen('camera_settings')">⚙️ 定时拍照配置</button>
                             <button class="ui-btn btn-orange" onclick="openModal('camera', 'ESP32-CAM 抓拍摄像头')">🔄 重启相机</button>
                         </div>
                     </div>
@@ -819,16 +819,16 @@
                     </div>
                 </div>
 
-                <!-- ══════════════ 5. 原版完整保留：【📷 摄像头详细巡视与突变配置】(CameraSettingsScreen) ══════════════ -->
+                <!-- ══════════════ 5. 【📷 摄像头定时巡视拍照配置】(CameraSettingsScreen) ══════════════ -->
                 <div class="screen-view" id="screen_camera_settings">
-                    <div class="note-tag tag-green">📷 原版功能 100% 完整保留：8x8网格异物入侵检测总开关、偏差阈值、最少变化网格、巡视时间周期</div>
+                    <div class="note-tag tag-green">📷 定时巡视拍照总开关与拍照间隔配置</div>
 
                     <!-- 开关卡片 -->
                     <div class="ui-card">
                         <div style="display:flex; justify-content:space-between; align-items:center;">
                             <div>
-                                <div style="font-size:13px; font-weight:700;">启用摄像头入侵检测 (mut_enable)</div>
-                                <div style="font-size:11px; color:#64748B;">开启后定时拍照比对，视野出现突变物体时报警</div>
+                                <div style="font-size:13px; font-weight:700;">启用定时巡视拍照</div>
+                                <div style="font-size:11px; color:#64748B;">开启后按设定周期自动下发拍照指令并归档快照</div>
                             </div>
                             <input type="checkbox" checked style="transform:scale(1.2);">
                         </div>
@@ -836,43 +836,16 @@
 
                     <!-- 参数滑块区 -->
                     <div class="ui-card">
-                        <div class="ui-card-title" style="margin-bottom:8px;">⚙️ 算法检测参数 (与 ESP32 NVS 对齐)</div>
+                        <div class="ui-card-title" style="margin-bottom:8px;">⚙️ 定时拍照参数</div>
 
-                        <div style="font-size:11px; color:#475569; font-weight:600;">定时巡视周期 (mut_interval_sec)</div>
+                        <div style="font-size:11px; color:#475569; font-weight:600;">定时巡视周期</div>
                         <div class="slider-mock">
                             <input type="range" min="5" max="300" value="10">
                             <span class="slider-val">10 秒</span>
                         </div>
 
-                        <div style="font-size:11px; color:#475569; font-weight:600;">网格偏差灵敏度阈值 (mut_block_thresh_pct)</div>
-                        <div class="slider-mock">
-                            <input type="range" min="5" max="50" value="15">
-                            <span class="slider-val">15 %</span>
-                        </div>
-
-                        <div style="font-size:11px; color:#475569; font-weight:600;">最少变化网格数 (mut_min_blocks)</div>
-                        <div class="slider-mock">
-                            <input type="range" min="1" max="32" value="3">
-                            <span class="slider-val">3 个</span>
-                        </div>
-
-                        <!-- 8x8 算法演示示意网格 -->
-                        <div style="font-size:11px; color:#64748B; margin-top:6px;">8×8 网格入侵检测算法可视化：</div>
-                        <div class="camera-grid-mock">
-                            <!-- 64 个网格单元 -->
-                            <div class="grid-cell"></div><div class="grid-cell"></div><div class="grid-cell"></div><div class="grid-cell"></div><div class="grid-cell"></div><div class="grid-cell"></div><div class="grid-cell"></div><div class="grid-cell"></div>
-                            <div class="grid-cell"></div><div class="grid-cell"></div><div class="grid-cell alarm"></div><div class="grid-cell alarm"></div><div class="grid-cell"></div><div class="grid-cell"></div><div class="grid-cell"></div><div class="grid-cell"></div>
-                            <div class="grid-cell"></div><div class="grid-cell alarm"></div><div class="grid-cell alarm"></div><div class="grid-cell alarm"></div><div class="grid-cell"></div><div class="grid-cell"></div><div class="grid-cell"></div><div class="grid-cell"></div>
-                            <div class="grid-cell"></div><div class="grid-cell"></div><div class="grid-cell alarm"></div><div class="grid-cell"></div><div class="grid-cell"></div><div class="grid-cell"></div><div class="grid-cell"></div><div class="grid-cell"></div>
-                            <div class="grid-cell"></div><div class="grid-cell"></div><div class="grid-cell"></div><div class="grid-cell"></div><div class="grid-cell"></div><div class="grid-cell"></div><div class="grid-cell"></div><div class="grid-cell"></div>
-                            <div class="grid-cell"></div><div class="grid-cell"></div><div class="grid-cell"></div><div class="grid-cell"></div><div class="grid-cell"></div><div class="grid-cell"></div><div class="grid-cell"></div><div class="grid-cell"></div>
-                            <div class="grid-cell"></div><div class="grid-cell"></div><div class="grid-cell"></div><div class="grid-cell"></div><div class="grid-cell"></div><div class="grid-cell"></div><div class="grid-cell"></div><div class="grid-cell"></div>
-                            <div class="grid-cell"></div><div class="grid-cell"></div><div class="grid-cell"></div><div class="grid-cell"></div><div class="grid-cell"></div><div class="grid-cell"></div><div class="grid-cell"></div><div class="grid-cell"></div>
-                        </div>
-                        <div style="font-size:10px; color:#EF4444; font-weight:600;">● 红色网格表示颜色突变区域已超过设定偏差（当前触发突变告警）</div>
-
-                        <button class="ui-btn btn-primary" style="width:100%; margin-top:10px; height:40px;" onclick="alert('向 water/photo/take 下发突变检测配置并更新巡视任务')">
-                            💾 保存配置并同步下发至相机
+                        <button class="ui-btn btn-primary" style="width:100%; margin-top:10px; height:40px;" onclick="alert('保存定时巡视拍照配置并更新任务')">
+                            💾 保存定时拍照配置
                         </button>
                     </div>
                 </div>
@@ -1006,7 +979,7 @@
                 titleEl.innerText = '📈 传感器 AD 波形调试 (SensorDebug)';
                 topbarEl.classList.add('subpage');
             } else if (screenKey === 'camera_settings') {
-                titleEl.innerText = '📷 摄像头巡视与突变配置';
+                titleEl.innerText = '📷 摄像头定时拍照配置';
                 topbarEl.classList.add('subpage');
             } else if (screenKey === 'system_settings') {
                 titleEl.innerText = '⚙️ 系统综合设置';

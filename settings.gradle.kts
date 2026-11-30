@@ -17,5 +17,5 @@ plugins {
     id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
 }
 
-rootProject.name = "污水采样监控"
+rootProject.name = "污水采样维护"
 include(":app")

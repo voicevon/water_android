@@ -303,7 +303,7 @@ fun DeviceHubScreen(
                         shape = RoundedCornerShape(4.dp)
                     ) {
                         Text(
-                            text = if (cameraConfig.enabled) "8x8突变已启用" else "突变已停用",
+                            text = if (cameraConfig.enabled) "定时巡视已启用" else "定时巡视已停用",
                             fontSize = 11.sp,
                             color = if (cameraConfig.enabled) Color(0xFF2E7D32) else Color(0xFF64748B),
                             fontWeight = FontWeight.Bold,
@@ -313,7 +313,7 @@ fun DeviceHubScreen(
                 }
 
                 Text(
-                    text = "巡视周期：每 ${cameraConfig.intervalSec} 秒 / 帧\n算法规格：8×8 网格归一化偏差比对（阈值 ${cameraConfig.blockThreshPct}%，≥${cameraConfig.minBlocks} 格）",
+                    text = "巡视周期：每 ${cameraConfig.intervalSec} 秒 / 帧\n工作模式：按需响应拍照指令并流式上报快照",
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     lineHeight = 16.sp
@@ -329,7 +329,7 @@ fun DeviceHubScreen(
                         modifier = Modifier.weight(1.2f).height(36.dp),
                         contentPadding = PaddingValues(0.dp)
                     ) {
-                        Text("⚙️ 突变检测配置", fontSize = 12.sp)
+                        Text("⚙️ 定时拍照配置", fontSize = 12.sp)
                     }
 
                     Button(

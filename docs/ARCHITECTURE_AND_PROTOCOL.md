@@ -18,11 +18,10 @@ flowchart LR
     Svc --> Repo
     Svc --> Alarm["AlarmController<br/>(Edge + Notification + TTS)"]
     Svc --> Ble["BleThermalScanner<br/>(0xFFFF Scan)"]
-    Svc --> Photo["PeriodicPhotoController<br/>(Timer + MutationDetector)"]
+    Svc --> Photo["PeriodicPhotoController<br/>(Timer + Photo Archive)"]
     Svc --> Store["ThermalDataStore<br/>(10s Throttled Atomic JSON)"]
     Ble --> Alarm
     Ble --> Store
-    Photo --> Alarm
 ```
 
 ### 职责划分
@@ -34,7 +33,7 @@ flowchart LR
 | `AlarmController` | 热脉冲三通道状态边沿判定（`WAIT/EMPTY → LIQUID` 触发、`LIQUID → EMPTY` 恢复、`→ FAULT` 故障）、高优先级系统通知与 5 秒周期 TTS 循环播报。 |
 | `BleThermalScanner` | 厂商 ID `0xFFFF` 过滤扫描、seqNum 去重、15 分钟无数据自动停止与 30 分钟 WakeLock 上限保护。 |
 | `ThermalDataStore` | 10 秒节流 + `Mutex` 串行化 + 临时文件原子替换（`tmp -> renameTo`），避免 1Hz 高频全量写盘与文件损坏；退出/停止时立即刷盘。 |
-| `PeriodicPhotoController` | 按配置间隔周期下发远程抓拍指令，并对回传照片运行 `MutationDetector`（8×8 网格全局光照归一化 + 20 帧滑动窗口）。 |
+| `PeriodicPhotoController` | 按配置间隔周期下发远程抓拍指令，并将回传照片保存到本地沙盒与日志。 |
 
 ---
 
@@ -50,7 +49,7 @@ flowchart LR
 | `water/{station}/system/info` | 1 | `\n` 分隔 3 行文本 | 设备当前时间 / 启动时间 / 累计运行时长 |
 | `water/{station}/state` | 1 | JSON | 结构化 10 步采样状态：`sensorId`, `stage`, `remark`, `duration`(min), `pumpTime`(s), `uptime`, `stageStartSec` |
 | `water/{station}/alarm` | 1 | 纯文本 (Retained) | 非空载荷触发「断线期间告警补发」高优先级通知；空载荷表示设备端已清除告警 |
-| `water/photo/status/+` | 1 | JPG 原始字节流（≤5MB） | 末尾段为站点英文名，仅保留与当前 `{station}` 匹配的照片并归档 + 突变检测 |
+| `water/photo/status/+` | 1 | JPG 原始字节流（≤5MB） | 末尾段为站点英文名，仅保留与当前 `{station}` 匹配的照片并归档 |
 | `water/sensor/status` | 1 | JSON (Thermal Pulse v2) | 见 2.3 节 |
 | `water/{station}/control/response` 与 `water/+/control/response` | 1 | JSON | 统一控制平面回执：`cmd_id`, `from` (`relay`/`sensor`/`camera`), `action`, `status` (`accept`), `event` (`restarting`/`online`), `name`, `msg` |
 
@@ -61,7 +60,7 @@ flowchart LR
 | `water/{station}/config/duration/{1\|2\|3}` | 1 | 浮点字符串（分钟） | 下发通道 1~3 药液卸载预期时长（范围 `10.0`~`480.0`） |
 | `water/{station}/config/pump_time/{1\|2\|3}` | 1 | 浮点字符串（秒） | 下发通道 1~3 水泵单次运行时长（范围 `5.0`~`120.0`） |
 | `water/{station}/control` | 1 | JSON | 统一控制平面复位指令：`{"cmd_id":"...","target":"relay\|sensor\|camera\|all","action":"restart"}` |
-| `water/photo/take` | 1 | JSON | 即时抓拍：`{"site_name":"home","action":"capture"}`；突变守护开关：`{"site_name":"home","motion":"on\|off"}` |
+| `water/photo/take` | 1 | JSON | 即时抓拍：`{"site_name":"home","action":"capture"}` |
 | `water/sensor/start` | 2 | JSON | 启动上报：`{"name":"home","interval":1\|60}`；全局停止：`{"command":"stop"}` |
 
 ### 2.3 热脉冲传感器 Thermal Pulse v2 JSON (`water/sensor/status`)
@@ -127,7 +126,7 @@ App 使用 `ScanFilter` 过滤厂商自定义 ID **`0xFFFF`**（Android `getManu
   3. `LogsScreen`（日志）：按日期查询本地 JSONL 日志、200ms 防抖内存关键字检索与关联照片大图预览。
 - **二级配置页（均支持 TopAppBar 返回按钮与系统返回键）**：
   4. `RelaySettingsScreen`（继电器采样参数）：三通道药液卸载时长与水泵时长滑块配置及 MQTT 一键下发。
-  5. `CameraSettingsScreen`（摄像头突变配置）：入侵检测开关、巡视间隔（5~300s）、网格偏差阈值（5%~50%）、最少变化网格数（1~32 格）。
+  5. `CameraSettingsScreen`（摄像头定时拍照）：定时巡视开关、拍照间隔（5~300s）。
   6. `StationSettingsScreen`（站点本地配置）：站点中英文名、通知横幅/声音开关、GPS 定位权限开关。
   7. `ConfigScreen`（云端网络配置）：MQTT Broker 地址/端口/ClientID/用户名/密码（加密存储）。
   8. `NetworkLogsScreen`（网络诊断日志）：深色终端控制台，保留最近 100 条通信与保活日志。

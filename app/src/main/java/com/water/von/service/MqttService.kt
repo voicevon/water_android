@@ -56,7 +56,7 @@ class MqttService : Service() {
         private const val HEARTBEAT_INTERVAL_MS = 8 * 60 * 1000L
         private const val MAX_PHOTO_BYTES = 5 * 1024 * 1024
 
-        const val ACTION_HEARTBEAT_CHECK = "com.water.von.ACTION_HEARTBEAT_CHECK"
+        const val ACTION_HEARTBEAT_CHECK = "com.water.von.admin.ACTION_HEARTBEAT_CHECK"
 
         fun startService(context: Context) {
             val intent = Intent(context, MqttService::class.java)
@@ -137,7 +137,6 @@ class MqttService : Service() {
         photoController = PeriodicPhotoController(
             prefs = prefs,
             logManager = logManager,
-            alarmController = alarmController,
             scope = serviceScope,
             onPublish = { topic, payload -> publishInternal(topic, payload) },
             onConsoleLog = ::addConsoleLog
@@ -225,7 +224,7 @@ class MqttService : Service() {
         val pendingIntent = PendingIntent.getActivity(this, 0, notificationIntent, pendingFlags)
 
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("污水采样监控中")
+            .setContentTitle("污水采样维护服务运行中")
             .setContentText("已启用后台长连接服务")
             .setSmallIcon(android.R.drawable.ic_menu_info_details)
             .setContentIntent(pendingIntent)
@@ -265,7 +264,7 @@ class MqttService : Service() {
         reconnectJob = serviceScope.launch {
             val cfg = prefs.getMqttBrokerConfig()
             val brokerUrl = "tcp://${cfg.brokerIp}:${cfg.brokerPort}"
-            val clientId = cfg.clientId.ifEmpty { "WaterAndroid_${UUID.randomUUID().toString().take(8)}" }
+            val clientId = cfg.clientId.ifEmpty { "WaterAdmin_${UUID.randomUUID().toString().take(8)}" }
 
             addConsoleLog("尝试连接至 MQTT Broker: $brokerUrl...")
             try {
@@ -514,7 +513,7 @@ class MqttService : Service() {
         try {
             if (mqttWakeLock?.isHeld != true) {
                 val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-                mqttWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "von:MqttWakeLock")
+                mqttWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "von_admin:MqttWakeLock")
                 mqttWakeLock?.acquire()
                 addConsoleLog("已获取 MQTT PARTIAL_WAKE_LOCK")
             }
@@ -530,7 +529,7 @@ class MqttService : Service() {
                     @Suppress("DEPRECATION")
                     WifiManager.WIFI_MODE_FULL_HIGH_PERF
                 }
-                wifiLock = wm.createWifiLock(lockMode, "von:MqttWifiLock")
+                wifiLock = wm.createWifiLock(lockMode, "von_admin:MqttWifiLock")
                 wifiLock?.acquire()
                 addConsoleLog("已获取 MQTT WifiLock")
             }

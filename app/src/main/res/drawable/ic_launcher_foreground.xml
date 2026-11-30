@@ -4,12 +4,27 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- 主图形：琥珀工程黄 (#FFC107) -->
     <path
-        android:fillColor="#FFFFFF"
+        android:fillColor="#FFC107"
         android:pathData="
             M 24,74 Q 39,66 54,74 T 84,74 L 84,82 Q 69,90 54,82 T 24,82 Z
-            M 36,74 L 36,34 L 40,34 L 40,74 Z 
+            M 36,74 L 36,34 L 40,34 L 40,74 Z
             M 68,74 L 68,34 L 72,34 L 72,74 Z
             M 32,30 L 76,30 L 76,34 L 32,34 Z
             M 50,66 L 50,46 L 44,46 L 54,34 L 64,46 L 58,46 L 58,66 Z" />
+
+    <!-- 右下角 Admin 角标：天蓝隔离外圈 + 深蓝灰圆底 + 白色字母 A -->
+    <path
+        android:fillColor="#03A9F4"
+        android:pathData="M 71.5,61.3 A 10.2,10.2 0 1,0 71.5,81.7 A 10.2,10.2 0 1,0 71.5,61.3 Z" />
+    <path
+        android:fillColor="#1E293B"
+        android:pathData="M 71.5,63.0 A 8.5,8.5 0 1,0 71.5,80.0 A 8.5,8.5 0 1,0 71.5,63.0 Z" />
+    <path
+        android:pathData="M 67.7,76.3 L 71.5,66.5 L 75.3,76.3 M 69.1,73.3 L 73.9,73.3"
+        android:strokeWidth="1.9"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
 </vector>

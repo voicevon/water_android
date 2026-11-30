@@ -7,7 +7,7 @@ android {
     namespace = "com.water.von"
     compileSdk = 36
     defaultConfig {
-        applicationId = "com.water.von"
+        applicationId = "com.water.von.admin"
         minSdk = 26
         targetSdk = 36
         versionCode = 1

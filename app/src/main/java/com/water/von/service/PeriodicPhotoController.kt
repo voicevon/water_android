@@ -3,7 +3,6 @@ package com.water.von.service
 import com.water.von.data.AppPreferences
 import com.water.von.data.AppStateRepository
 import com.water.von.data.LogManager
-import com.water.von.detection.MutationDetector
 import com.water.von.utils.MqttTopics
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -11,24 +10,21 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONObject
-import java.util.Locale
 
 /**
- * 定时巡视拍照与图像突变检测控制器
+ * 定时巡视拍照与快照归档控制器
  */
 class PeriodicPhotoController(
     private val prefs: AppPreferences,
     private val logManager: LogManager,
-    private val alarmController: AlarmController,
     private val scope: CoroutineScope,
     private val onPublish: (topic: String, payload: String) -> Unit,
     private val onConsoleLog: (String) -> Unit
 ) {
-    private val mutationDetector = MutationDetector()
     private var periodicPhotoJob: Job? = null
 
     fun startIfEnabled() {
-        val cfg = prefs.getCameraMutationConfig()
+        val cfg = prefs.getPeriodicPhotoConfig()
         if (!cfg.enabled) {
             onConsoleLog("定时巡视拍照：未启用，跳过")
             return
@@ -59,7 +55,6 @@ class PeriodicPhotoController(
     fun reloadSettings() {
         periodicPhotoJob?.cancel()
         periodicPhotoJob = null
-        mutationDetector.reset()
         startIfEnabled()
     }
 
@@ -74,32 +69,6 @@ class PeriodicPhotoController(
                     message = "接收到污水图片快照",
                     imagePath = relativePath
                 )
-            }
-
-            val cfg = prefs.getCameraMutationConfig()
-            if (cfg.enabled) {
-                val alarm = mutationDetector.processFrame(
-                    jpegBytes = payloadBytes,
-                    blockThresh = cfg.blockThresh,
-                    minBlocks = cfg.minBlocks
-                )
-                onConsoleLog(
-                    String.format(
-                        Locale.US,
-                        "[突变检测] Y=%.1f C_changed=%d/%d thresh=%.2f alarm=%s",
-                        mutationDetector.lastYGlobal,
-                        mutationDetector.lastCChanged,
-                        MutationDetector.MD_GRID_COUNT,
-                        cfg.blockThresh,
-                        if (alarm) "YES" else "NO"
-                    )
-                )
-                if (alarm) {
-                    val msg = "摄像头检测到有物体进入视野（变化网格 ${mutationDetector.lastCChanged}/${MutationDetector.MD_GRID_COUNT}）"
-                    alarmController.showAlarmNotification("📷 摄像头入侵报警", msg)
-                    alarmController.speakAlert("摄像头检测到有物体进入视野")
-                    logManager.writeLog(channel = 1, level = "WARN", message = msg, imagePath = relativePath)
-                }
             }
         }
     }

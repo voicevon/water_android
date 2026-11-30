@@ -20,7 +20,6 @@ import com.water.von.ui.screens.CameraSettingsScreen
 import com.water.von.ui.screens.ConfigScreen
 import com.water.von.ui.screens.DeviceHubScreen
 import com.water.von.ui.screens.LogsScreen
-import com.water.von.ui.screens.MonitorScreen
 import com.water.von.ui.screens.NetworkLogsScreen
 import com.water.von.ui.screens.RelaySettingsScreen
 import com.water.von.ui.screens.SensorDebugScreen
@@ -36,8 +35,8 @@ fun MainScreen(modifier: Modifier = Modifier) {
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 
-    var currentRoute by remember { mutableStateOf(AppRoute.MONITOR) }
-    var lastPrimaryTab by remember { mutableStateOf(AppRoute.MONITOR) }
+    var currentRoute by remember { mutableStateOf(AppRoute.DEVICE_HUB) }
+    var lastPrimaryTab by remember { mutableStateOf(AppRoute.DEVICE_HUB) }
     var showMenu by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
     var showSensorDebugWindow by remember { mutableStateOf(MainActivity.showSensorDebugOnLaunch) }
@@ -67,7 +66,7 @@ fun MainScreen(modifier: Modifier = Modifier) {
             title = { Text("关于本系统", fontWeight = FontWeight.Bold) },
             text = {
                 Column {
-                    Text("污水厂药液自动采样监控系统 V2.2")
+                    Text("污水厂药液自动采样维护系统 V2.2 (Admin)")
                     Spacer(modifier = Modifier.height(8.dp))
                     Text("当前站点：$stationTitle")
                     Text("技术支持：冯工")
@@ -163,7 +162,7 @@ fun MainScreen(modifier: Modifier = Modifier) {
                             }
                         )
                         DropdownMenuItem(
-                            text = { Text("📷 摄像头突变配置") },
+                            text = { Text("📷 摄像头定时拍照") },
                             onClick = {
                                 showMenu = false
                                 navigateTo(AppRoute.CAMERA_SETTINGS)
@@ -207,12 +206,6 @@ fun MainScreen(modifier: Modifier = Modifier) {
             if (!isLandscape) {
                 NavigationBar {
                     NavigationBarItem(
-                        selected = currentRoute == AppRoute.MONITOR,
-                        onClick = { navigateTo(AppRoute.MONITOR) },
-                        icon = { Text("📊", style = MaterialTheme.typography.titleLarge) },
-                        label = { Text("监控", fontWeight = FontWeight.Bold) }
-                    )
-                    NavigationBarItem(
                         selected = currentRoute == AppRoute.DEVICE_HUB,
                         onClick = { navigateTo(AppRoute.DEVICE_HUB) },
                         icon = { Text("🛠️", style = MaterialTheme.typography.titleLarge) },
@@ -254,7 +247,6 @@ fun MainScreen(modifier: Modifier = Modifier) {
                 color = MaterialTheme.colorScheme.background
             ) {
                 when (currentRoute) {
-                    AppRoute.MONITOR -> MonitorScreen()
                     AppRoute.DEVICE_HUB -> DeviceHubScreen(
                         onOpenSensorDebug = { showSensorDebugWindow = true },
                         onOpenCameraSettings = { navigateTo(AppRoute.CAMERA_SETTINGS) },
@@ -288,8 +280,6 @@ private fun LandscapeNavRail(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Spacer(modifier = Modifier.weight(1f))
-            LandscapeRailItem("监控", "📊", currentRoute == AppRoute.MONITOR) { onSelect(AppRoute.MONITOR) }
-            Spacer(modifier = Modifier.height(10.dp))
             LandscapeRailItem("硬件", "🛠️", currentRoute == AppRoute.DEVICE_HUB) { onSelect(AppRoute.DEVICE_HUB) }
             Spacer(modifier = Modifier.height(10.dp))
             LandscapeRailItem("日志", "📂", currentRoute == AppRoute.LOGS) { onSelect(AppRoute.LOGS) }

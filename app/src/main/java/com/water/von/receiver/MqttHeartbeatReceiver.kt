@@ -20,7 +20,7 @@ import com.water.von.service.MqttService
 class MqttHeartbeatReceiver : BroadcastReceiver() {
 
     companion object {
-        const val ACTION_MQTT_HEARTBEAT = "com.water.von.ACTION_MQTT_HEARTBEAT"
+        const val ACTION_MQTT_HEARTBEAT = "com.water.von.admin.ACTION_MQTT_HEARTBEAT"
     }
 
     override fun onReceive(context: Context, intent: Intent) {

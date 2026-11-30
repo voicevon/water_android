@@ -30,14 +30,10 @@ data class StationConfig(
     val useGpsPositioning: Boolean = true
 )
 
-data class CameraMutationConfig(
+data class PeriodicPhotoConfig(
     val enabled: Boolean = false,
-    val intervalSec: Int = 10,
-    val blockThreshPct: Int = 15,
-    val minBlocks: Int = 3
-) {
-    val blockThresh: Float get() = blockThreshPct / 100f
-}
+    val intervalSec: Int = 10
+)
 
 data class RelaySamplingParams(
     val durationMinutes: List<Int> = listOf(90, 120, 40),
@@ -159,21 +155,17 @@ class AppPreferences private constructor(private val appContext: Context) {
         }
     }
 
-    // ── 摄像头巡视与突变检测配置 ──────────────────────────────────
+    // ── 摄像头定时巡视拍照配置 ────────────────────────────────────
 
-    fun getCameraMutationConfig(): CameraMutationConfig = CameraMutationConfig(
-        enabled = debugPrefs.getBoolean("mut_enable", false),
-        intervalSec = debugPrefs.getInt("mut_interval_sec", 10).coerceIn(5, 300),
-        blockThreshPct = debugPrefs.getInt("mut_block_thresh_pct", 15).coerceIn(5, 50),
-        minBlocks = debugPrefs.getInt("mut_min_blocks", 3).coerceIn(1, 32)
+    fun getPeriodicPhotoConfig(): PeriodicPhotoConfig = PeriodicPhotoConfig(
+        enabled = debugPrefs.getBoolean("periodic_photo_enable", false),
+        intervalSec = debugPrefs.getInt("periodic_photo_interval_sec", 10).coerceIn(5, 300)
     )
 
-    fun saveCameraMutationConfig(config: CameraMutationConfig) {
+    fun savePeriodicPhotoConfig(config: PeriodicPhotoConfig) {
         debugPrefs.edit().apply {
-            putBoolean("mut_enable", config.enabled)
-            putInt("mut_interval_sec", config.intervalSec.coerceIn(5, 300))
-            putInt("mut_block_thresh_pct", config.blockThreshPct.coerceIn(5, 50))
-            putInt("mut_min_blocks", config.minBlocks.coerceIn(1, 32))
+            putBoolean("periodic_photo_enable", config.enabled)
+            putInt("periodic_photo_interval_sec", config.intervalSec.coerceIn(5, 300))
             apply()
         }
     }
