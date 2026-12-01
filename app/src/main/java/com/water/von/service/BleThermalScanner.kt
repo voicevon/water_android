@@ -82,15 +82,7 @@ class BleThermalScanner(
             override fun onScanResult(callbackType: Int, result: ScanResult?) {
                 val record = result?.scanRecord ?: return
 
-                // 1. 解析 BLE Scan Response (0xFFFE) 中的固件结算周期特征点（与 seqNum 独立，按 cycleId 去重）
-                record.getManufacturerSpecificData(ThermalProtocolParser.BLE_COMPANY_ID_SCAN_RSP)?.let { rspData ->
-                    val cyclePt = ThermalProtocolParser.parseBleScanResponse(rspData)
-                    if (cyclePt != null && AppStateRepository.appendBleCyclePoint(cyclePt)) {
-                        dataStore.markBleDirty()
-                    }
-                }
-
-                // 2. 解析主广播包 (0xFFFF) 的 1Hz 实时温度/加热/状态
+                // 解析主广播包 (0xFFFF) 的 1Hz 实时温度/加热/状态
                 val data = record.getManufacturerSpecificData(MANUFACTURER_ID) ?: return
                 val frame = ThermalProtocolParser.parseBleManufacturerData(data) ?: return
                 if (frame.seqNum == bleLastSeqNum) return

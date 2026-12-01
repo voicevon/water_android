@@ -134,49 +134,6 @@ class ThermalProtocolParserTest {
     }
 
     @Test
-    fun parseBleScanResponse_decodesValidCyclePoint() {
-        // 19B payload (Company ID 0xFFFE stripped):
-        // ver=2, ch=1(CH2), cycle_id=5
-        // t0=22.50(2250=0x08CA), tStart=32.00(3200=0x0C80), tMid=26.50(2650=0x0A5A), tEnd=24.00(2400=0x0960)
-        // dropMid=5.50(550=0x0226), dropEnd=8.00(800=0x0320)
-        // ratio=68.5%(137), flags: state=LIQUID(1) | probe=STEEL(0)<<2 | hasRatio(1)<<3 = 0x09
-        // tPeak=32.10(3210=0x0C8A)
-        val payload = byteArrayOf(
-            0x02,
-            0x01,
-            0x05,
-            0x08, 0xCA.toByte(),
-            0x0C, 0x80.toByte(),
-            0x0A, 0x5A,
-            0x09, 0x60,
-            0x02, 0x26,
-            0x03, 0x20,
-            137.toByte(),
-            0x09,
-            0x0C, 0x8A.toByte()
-        )
-        val pt = ThermalProtocolParser.parseBleScanResponse(payload, nowMs = 5000L)
-        assertNotNull(pt)
-        pt!!
-        assertEquals(1, pt.channelIndex)
-        assertEquals(5, pt.cycleId)
-        assertEquals(22.50f, pt.t0!!, 0.01f)
-        assertEquals(32.00f, pt.tStart!!, 0.01f)
-        assertEquals(26.50f, pt.tMid!!, 0.01f)
-        assertEquals(24.00f, pt.tEnd!!, 0.01f)
-        assertEquals(5.50f, pt.dropMid, 0.01f)
-        assertEquals(8.00f, pt.dropEnd, 0.01f)
-        assertEquals(0.685f, pt.coolRatio!!, 0.001f)
-        assertEquals(32.10f, pt.tPeak!!, 0.01f)
-        assertEquals(ThermalState.LIQUID, pt.state)
-        assertEquals(ProbeType.STEEL, pt.probeType)
-
-        // cycle_id=0 should be ignored
-        val emptyCycle = payload.copyOf().also { it[2] = 0 }
-        assertNull(ThermalProtocolParser.parseBleScanResponse(emptyCycle))
-    }
-
-    @Test
     fun parseMqttJson_extractsCyclePointWhenCycleIdPositive() {
         val json = """
             {

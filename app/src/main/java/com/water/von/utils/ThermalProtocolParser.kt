@@ -10,15 +10,12 @@ import org.json.JSONObject
 /**
  * Thermal Pulse v2 协议统一解码器：
  * - BLE 主广播 0xFFFF (14B 净荷)：1Hz 实时温度/加热/衰减比/状态
- * - BLE 扫描响应 0xFFFE (19B 净荷)：轮播单通道固件结算周期特征 (T0/T_start/T_mid/T_end/ΔT1/ΔT2/衰减比)
  * - MQTT water/sensor/status JSON：同时包含实时状态与周期特征
  */
 object ThermalProtocolParser {
     const val PROTOCOL_VERSION = 2
     const val BLE_COMPANY_ID_PRIMARY = 0xFFFF
-    const val BLE_COMPANY_ID_SCAN_RSP = 0xFFFE
     const val BLE_PAYLOAD_LEN = 14
-    const val BLE_SCAN_RSP_LEN = 19
 
     private fun parseTempBE(hi: Byte, lo: Byte): Float? {
         val raw = ((hi.toInt() and 0xFF) shl 8) or (lo.toInt() and 0xFF)
@@ -71,64 +68,6 @@ object ThermalProtocolParser {
             calibrating = calibrating,
             seqNum = seqNum,
             channels = channels
-        )
-    }
-
-    /**
-     * 解码 Android BLE 扫描响应 ManufacturerData (0xFFFE, 19 字节净荷):
-     *   [0]      version (0x02)
-     *   [1]      ch_idx (0..2)
-     *   [2]      cycle_id (uint8, 0=暂无有效周期, 1..255 递增)
-     *   [3..4]   t0:       int16 BE (0.01°C, 0x8000=null)
-     *   [5..6]   t_start:  int16 BE (0.01°C)
-     *   [7..8]   t_mid:    int16 BE (0.01°C)
-     *   [9..10]  t_end:    int16 BE (0.01°C)
-     *   [11..12] drop_mid: int16 BE (0.01°C, ΔT1)
-     *   [13..14] drop_end: int16 BE (0.01°C, ΔT2)
-     *   [15]     cool_ratio: uint8 (0.5%, 0..200, 0xFF=null)
-     *   [16]     flags: bit[1:0]=state, bit[2]=probe_type, bit[3]=has_ratio
-     *   [17..18] t_peak:   int16 BE (0.01°C)
-     */
-    fun parseBleScanResponse(data: ByteArray, nowMs: Long = System.currentTimeMillis()): ThermalCyclePoint? {
-        if (data.size < BLE_SCAN_RSP_LEN) return null
-        if ((data[0].toInt() and 0xFF) != PROTOCOL_VERSION) return null
-
-        val chIdx = data[1].toInt() and 0xFF
-        if (chIdx !in 0..2) return null
-
-        val cycleId = data[2].toInt() and 0xFF
-        val flags = data[16].toInt() and 0xFF
-        val hasRatio = ((flags ushr 3) and 0x01) != 0
-        if (cycleId == 0 || !hasRatio) return null
-
-        val t0 = parseTempBE(data[3], data[4])
-        val tStart = parseTempBE(data[5], data[6])
-        val tMid = parseTempBE(data[7], data[8])
-        val tEnd = parseTempBE(data[9], data[10])
-        val dropMid = parseTempBE(data[11], data[12]) ?: 0f
-        val dropEnd = parseTempBE(data[13], data[14]) ?: 0f
-        val ratioRaw = data[15].toInt() and 0xFF
-        val coolRatio = if (ratioRaw == 0xFF) null else ratioRaw / 200.0f
-        val state = ThermalState.fromCode(flags and 0x03)
-        val probeType = ProbeType.fromCode((flags ushr 2) and 0x01)
-        val tPeak = parseTempBE(data[17], data[18])
-
-        return ThermalCyclePoint(
-            timestampMs = nowMs,
-            channelIndex = chIdx,
-            cycleId = cycleId,
-            t0 = t0,
-            tPeak = tPeak,
-            tStart = tStart,
-            tMid = tMid,
-            tEnd = tEnd,
-            dropMid = dropMid,
-            dropEnd = dropEnd,
-            coolRatio = coolRatio,
-            state = state,
-            probeType = probeType,
-            ratioLiquid = probeType.defaultRatioLiquid,
-            ratioEmpty = probeType.defaultRatioEmpty
         )
     }
 
