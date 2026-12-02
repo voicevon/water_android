@@ -13,6 +13,7 @@ sealed class MqttCommand {
     data class Subscribe(val topic: String) : MqttCommand()
     data class Unsubscribe(val topic: String) : MqttCommand()
     data object Reconnect : MqttCommand()
+    data object RefreshPhotoOnForeground : MqttCommand()
     data object StartBleScan : MqttCommand()
     data object StopBleScan : MqttCommand()
     data object UpdatePeriodicPhoto : MqttCommand()

@@ -50,6 +50,7 @@ class StationSettingsViewModel(application: Application) : AndroidViewModel(appl
         prefs.saveStationConfig(normalized, clearMqttDebugging = true)
         AppStateRepository.setStationNames(sanitizedEng, sanitizedCh)
         if (oldEng != sanitizedEng) {
+            AppStateRepository.setLatestPhotoPath(null)
             MqttBus.sendCommand(MqttCommand.Reconnect)
         }
     }

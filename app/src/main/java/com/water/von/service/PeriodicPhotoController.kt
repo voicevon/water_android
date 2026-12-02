@@ -4,11 +4,16 @@ import com.water.von.data.AppPreferences
 import com.water.von.data.AppStateRepository
 import com.water.von.data.LogManager
 import com.water.von.utils.MqttTopics
+import com.water.von.utils.PhotoDedupDecision
+import com.water.von.utils.PhotoDeduplicator
+import com.water.von.utils.SavedPhotoMeta
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 
 /**
@@ -22,6 +27,7 @@ class PeriodicPhotoController(
     private val onConsoleLog: (String) -> Unit
 ) {
     private var periodicPhotoJob: Job? = null
+    private val photoMutex = Mutex()
 
     fun startIfEnabled() {
         val cfg = prefs.getPeriodicPhotoConfig()
@@ -58,17 +64,39 @@ class PeriodicPhotoController(
         startIfEnabled()
     }
 
-    fun handleIncomingPhoto(payloadBytes: ByteArray) {
+    fun handleIncomingPhoto(stationName: String, payloadBytes: ByteArray) {
         scope.launch {
-            val relativePath = logManager.savePhoto(payloadBytes)
-            if (relativePath.isNotEmpty()) {
-                AppStateRepository.setLatestPhotoPath(relativePath)
-                logManager.writeLog(
-                    channel = 1,
-                    level = "INFO",
-                    message = "接收到污水图片快照",
-                    imagePath = relativePath
-                )
+            photoMutex.withLock {
+                when (val decision = PhotoDeduplicator.evaluate(
+                    station = stationName,
+                    payloadBytes = payloadBytes,
+                    lastMeta = prefs.getLastPhotoMeta(),
+                    fileExists = { path -> logManager.getPhotoFile(path) != null }
+                )) {
+                    is PhotoDedupDecision.ReuseExisting -> {
+                        AppStateRepository.setLatestPhotoPath(decision.relativePath)
+                        onConsoleLog("收到重复 Retained 照片，跳过重复落盘与日志: ${decision.relativePath}")
+                    }
+                    is PhotoDedupDecision.SaveNew -> {
+                        val relativePath = logManager.savePhoto(payloadBytes)
+                        if (relativePath.isNotEmpty()) {
+                            prefs.saveLastPhotoMeta(
+                                SavedPhotoMeta(
+                                    station = stationName,
+                                    sha256 = decision.sha256,
+                                    relativePath = relativePath
+                                )
+                            )
+                            AppStateRepository.setLatestPhotoPath(relativePath)
+                            logManager.writeLog(
+                                channel = 1,
+                                level = "INFO",
+                                message = "接收到污水图片快照",
+                                imagePath = relativePath
+                            )
+                        }
+                    }
+                }
             }
         }
     }

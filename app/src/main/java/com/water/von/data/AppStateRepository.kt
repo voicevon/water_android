@@ -138,7 +138,7 @@ object AppStateRepository {
         }
     }
 
-    fun setLatestPhotoPath(path: String) {
+    fun setLatestPhotoPath(path: String?) {
         _latestPhotoPath.value = path
     }
 

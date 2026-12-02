@@ -22,6 +22,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
+import com.water.von.service.MqttBus
+import com.water.von.service.MqttCommand
 import com.water.von.service.MqttService
 import com.water.von.theme.Theme
 import com.water.von.ui.main.MainScreen
@@ -65,6 +67,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        MqttBus.sendCommand(MqttCommand.RefreshPhotoOnForeground)
     }
 
     override fun onNewIntent(intent: Intent) {

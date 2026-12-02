@@ -2,6 +2,7 @@ package com.water.von.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.water.von.utils.SavedPhotoMeta
 import com.water.von.utils.SecurePrefs
 
 data class MqttBrokerConfig(
@@ -198,6 +199,25 @@ class AppPreferences private constructor(private val appContext: Context) {
             putInt("pump_time_ch1", p.getOrElse(0) { 10 }.coerceIn(RelaySamplingParams.MIN_PUMP_SEC, RelaySamplingParams.MAX_PUMP_SEC))
             putInt("pump_time_ch2", p.getOrElse(1) { 10 }.coerceIn(RelaySamplingParams.MIN_PUMP_SEC, RelaySamplingParams.MAX_PUMP_SEC))
             putInt("pump_time_ch3", p.getOrElse(2) { 10 }.coerceIn(RelaySamplingParams.MIN_PUMP_SEC, RelaySamplingParams.MAX_PUMP_SEC))
+            apply()
+        }
+    }
+
+    // ── 最新照片去重元数据（跨重启保留）────────────────────────────
+
+    fun getLastPhotoMeta(): SavedPhotoMeta? {
+        val station = stationPrefs.getString("last_photo_station", null) ?: return null
+        val sha256 = stationPrefs.getString("last_photo_sha256", null) ?: return null
+        val path = stationPrefs.getString("last_photo_path", null) ?: return null
+        if (station.isEmpty() || sha256.isEmpty() || path.isEmpty()) return null
+        return SavedPhotoMeta(station = station, sha256 = sha256, relativePath = path)
+    }
+
+    fun saveLastPhotoMeta(meta: SavedPhotoMeta) {
+        stationPrefs.edit().apply {
+            putString("last_photo_station", meta.station)
+            putString("last_photo_sha256", meta.sha256)
+            putString("last_photo_path", meta.relativePath)
             apply()
         }
     }

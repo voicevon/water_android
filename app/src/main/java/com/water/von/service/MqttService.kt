@@ -55,6 +55,7 @@ class MqttService : Service() {
         private const val CHANNEL_ID = "MqttServiceChannel"
         private const val HEARTBEAT_INTERVAL_MS = 8 * 60 * 1000L
         private const val MAX_PHOTO_BYTES = 5 * 1024 * 1024
+        private const val PHOTO_REFRESH_DEBOUNCE_MS = 3_000L
 
         const val ACTION_HEARTBEAT_CHECK = "com.water.von.admin.ACTION_HEARTBEAT_CHECK"
 
@@ -115,6 +116,9 @@ class MqttService : Service() {
 
     @Volatile
     private var shouldReconnect = true
+    @Volatile
+    private var isConnecting = false
+    private var lastPhotoRefreshMs = 0L
     private var reconnectDelay = 2000L
     private var reconnectJob: Job? = null
 
@@ -162,8 +166,10 @@ class MqttService : Service() {
                     is MqttCommand.Unsubscribe -> unsubscribeInternal(cmd.topic)
                     is MqttCommand.Reconnect -> {
                         shouldReconnect = true
+                        reconnectDelay = 2000L
                         connectMqtt()
                     }
+                    is MqttCommand.RefreshPhotoOnForeground -> handleForegroundRefresh()
                     is MqttCommand.StartBleScan -> bleScanner.start()
                     is MqttCommand.StopBleScan -> bleScanner.stop()
                     is MqttCommand.UpdatePeriodicPhoto -> photoController.reloadSettings()
@@ -267,6 +273,7 @@ class MqttService : Service() {
             val clientId = cfg.clientId.ifEmpty { "WaterAdmin_${UUID.randomUUID().toString().take(8)}" }
 
             addConsoleLog("尝试连接至 MQTT Broker: $brokerUrl...")
+            isConnecting = true
             try {
                 try {
                     if (mqttClient?.isConnected == true) mqttClient?.disconnect()
@@ -287,6 +294,7 @@ class MqttService : Service() {
                     override fun connectComplete(reconnect: Boolean, serverURI: String?) {
                         AppStateRepository.setConnected(true)
                         reconnectDelay = 2000L
+                        lastPhotoRefreshMs = System.currentTimeMillis()
                         addConsoleLog("MQTT 连接成功: $serverURI")
                         subscribeToTopics()
                         scheduleNextHeartbeat()
@@ -317,6 +325,8 @@ class MqttService : Service() {
                 addConsoleLog("MQTT 连接失败异常: ${e.message}")
                 AppStateRepository.setConnected(false)
                 if (shouldReconnect) triggerReconnection()
+            } finally {
+                isConnecting = false
             }
         }
     }
@@ -430,17 +440,50 @@ class MqttService : Service() {
         }
     }
 
+    private fun handleForegroundRefresh() {
+        val now = System.currentTimeMillis()
+        if (now - lastPhotoRefreshMs < PHOTO_REFRESH_DEBOUNCE_MS) return
+        lastPhotoRefreshMs = now
+
+        if (isConnecting) {
+            addConsoleLog("[前台刷新] MQTT 正在连接中，等待连接完成后自动拉取 Retained 照片")
+            return
+        }
+
+        val client = mqttClient
+        if (client?.isConnected == true) {
+            try {
+                client.subscribe(MqttTopics.PHOTO_WILDCARD, 1)
+                addConsoleLog("[前台刷新] 已重新订阅照片主题，等待 Broker 下发最新 Retained 照片")
+            } catch (e: Exception) {
+                addConsoleLog("[前台刷新] 重新订阅失败（可能半开假在线），立即触发重连: ${e.message}")
+                shouldReconnect = true
+                reconnectDelay = 2000L
+                connectMqtt()
+            }
+        } else {
+            addConsoleLog("[前台刷新] MQTT 未连接，立即取消退避并重连")
+            shouldReconnect = true
+            reconnectDelay = 2000L
+            connectMqtt()
+        }
+    }
+
     private fun handlePhotoMessage(topic: String, payloadBytes: ByteArray) {
         val stationName = topic.substringAfter("water/photo/status/")
         if (stationName != AppStateRepository.stationEnglishName.value) {
             addConsoleLog("收到其他站点的图片回传 ($stationName)，已忽略")
             return
         }
+        if (payloadBytes.isEmpty()) {
+            addConsoleLog("收到空图片载荷（Retained 已清除），已忽略")
+            return
+        }
         if (payloadBytes.size > MAX_PHOTO_BYTES) {
             addConsoleLog("图片过大，已忽略: ${payloadBytes.size} bytes")
             return
         }
-        photoController.handleIncomingPhoto(payloadBytes)
+        photoController.handleIncomingPhoto(stationName, payloadBytes)
     }
 
     private fun handleSystemStateMessage(payloadBytes: ByteArray) {
