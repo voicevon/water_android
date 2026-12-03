@@ -14,7 +14,6 @@ object MqttTopics {
     // Subscribed Topics（动态，随站点名变化）
     val SYSTEM_STATUS: String get() = "$PREFIX/system/status"
     val SYSTEM_INFO: String get() = "$PREFIX/system/info"
-    val SYSTEM_STATE: String get() = "$PREFIX/state"
     val ALARM_TOPIC: String get() = "$PREFIX/alarm"
 
     // Subscribed Topics（全局固定，不随站点变化）

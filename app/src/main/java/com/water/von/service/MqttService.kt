@@ -113,6 +113,7 @@ class MqttService : Service() {
     private var isServiceRunning = false
     private var mqttWakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
+    private val lastChannelStages = mutableMapOf<Int, Int>()
 
     @Volatile
     private var shouldReconnect = true
@@ -336,7 +337,6 @@ class MqttService : Service() {
             mqttClient?.subscribe(MqttTopics.SYSTEM_STATUS, 1)
             mqttClient?.subscribe(MqttTopics.SYSTEM_INFO, 1)
             mqttClient?.subscribe(MqttTopics.PHOTO_WILDCARD, 1)
-            mqttClient?.subscribe(MqttTopics.SYSTEM_STATE, 1)
             mqttClient?.subscribe(MqttTopics.SENSOR_STATUS_TOPIC, 1)
             mqttClient?.subscribe(MqttTopics.CONTROL_RESPONSE_TOPIC, 1)
             mqttClient?.subscribe(MqttTopics.CONTROL_RESPONSE_WILDCARD, 1)
@@ -406,10 +406,9 @@ class MqttService : Service() {
         val payloadBytes = message.payload
         when {
             topic == MqttTopics.SENSOR_STATUS_TOPIC -> handleThermalSensorMessage(payloadBytes)
-            topic == MqttTopics.SYSTEM_STATUS -> AppStateRepository.setSystemStatus(String(payloadBytes, Charsets.UTF_8))
+            topic == MqttTopics.SYSTEM_STATUS -> handleSystemStatusMessage(payloadBytes)
             topic == MqttTopics.SYSTEM_INFO -> AppStateRepository.setSystemInfo(String(payloadBytes, Charsets.UTF_8))
             topic.startsWith("water/photo/status/") -> handlePhotoMessage(topic, payloadBytes)
-            topic == MqttTopics.SYSTEM_STATE -> handleSystemStateMessage(payloadBytes)
             topic == MqttTopics.ALARM_TOPIC -> handleRetainedAlarmMessage(payloadBytes)
             topic.endsWith("/control/response") -> handleControlResponseMessage(payloadBytes)
         }
@@ -486,28 +485,39 @@ class MqttService : Service() {
         photoController.handleIncomingPhoto(stationName, payloadBytes)
     }
 
-    private fun handleSystemStateMessage(payloadBytes: ByteArray) {
+    private fun handleSystemStatusMessage(payloadBytes: ByteArray) {
+        val raw = String(payloadBytes, Charsets.UTF_8)
+        AppStateRepository.setSystemStatus(raw)
         try {
-            val json = JSONObject(String(payloadBytes, Charsets.UTF_8))
-            val sensorId = json.optInt("sensorId", 1)
-            val stage = json.optInt("stage", -1)
-            val remark = json.optString("remark", "")
-            val duration = json.optDouble("duration", 0.0).toFloat()
-            val pumpTime = json.optInt("pumpTime", 0)
-            val uptime = json.optLong("uptime", 0L)
-            val stageStartSec = json.optLong("stageStartSec", 0L)
+            val root = JSONObject(raw)
+            val uptime = root.optLong("uptime_seconds", 0L)
+            val sensorsArr = root.optJSONArray("sensors") ?: return
+            for (i in 0 until sensorsArr.length()) {
+                val obj = sensorsArr.optJSONObject(i) ?: continue
+                val sensorId = obj.optInt("id", i + 1)
+                if (sensorId !in 1..3) continue
+                val stage = obj.optInt("stage", -1)
+                if (stage == -1) continue
+                val detected = obj.optBoolean("detected", false)
+                val remark = obj.optString("remark", "")
+                val expectedDurSec = obj.optInt("expected_dur_sec", 0)
+                val pumpTime = obj.optInt("pump_work_sec", 10)
+                val stageStartSec = obj.optLong("stage_start_sec", 0L)
 
-            if (stage != -1) {
-                val elapsed = (uptime - stageStartSec).toInt().coerceAtLeast(0)
-                val waterStateText = if (stage in 2..9) "有水" else "无水"
-                val msgText = "通道${sensorId}检测到${waterStateText}，状态跳转：${remark}"
-                val logEntry = logManager.writeLog(channel = sensorId, level = "INFO", message = msgText)
-                AppStateRepository.updateChannelLog(sensorId, logEntry)
-                AppStateRepository.setStateUpdate(StateUpdateEvent(sensorId, stage, duration, pumpTime, elapsed))
-                AppStateRepository.setSystemStatus(stage.toString())
+                if (lastChannelStages[sensorId] != stage) {
+                    lastChannelStages[sensorId] = stage
+                    val elapsed = (uptime - stageStartSec).toInt().coerceAtLeast(0)
+                    val waterStateText = if (detected) "有水" else "无水"
+                    val msgText = "通道${sensorId}（${waterStateText}）状态跳转：${remark}"
+                    val logEntry = logManager.writeLog(channel = sensorId, level = "INFO", message = msgText)
+                    AppStateRepository.updateChannelLog(sensorId, logEntry)
+                    AppStateRepository.setStateUpdate(
+                        StateUpdateEvent(sensorId, stage, expectedDurSec / 60f, pumpTime, elapsed)
+                    )
+                }
             }
         } catch (e: Exception) {
-            Log.e(TAG, "解析 SYSTEM_STATE JSON 失败: ${e.message}")
+            Log.e(TAG, "解析 SYSTEM_STATUS JSON 失败: ${e.message}")
         }
     }
 
