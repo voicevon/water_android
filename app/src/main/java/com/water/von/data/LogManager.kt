@@ -112,7 +112,7 @@ class LogManager private constructor(private val context: Context) {
     @Synchronized
     fun savePhoto(imageBytes: ByteArray): String {
         val now = Date()
-        val formatter = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault())
+        val formatter = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.getDefault())
         val timeStr = formatter.format(now)
         val fileName = "IMG_$timeStr.jpg"
         val photoFile = File(imagesDir, fileName)

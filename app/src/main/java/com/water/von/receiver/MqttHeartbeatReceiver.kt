@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.util.Log
 import com.water.von.service.MqttService
 
 /**
@@ -30,10 +31,14 @@ class MqttHeartbeatReceiver : BroadcastReceiver() {
         val serviceIntent = Intent(context, MqttService::class.java).apply {
             action = MqttService.ACTION_HEARTBEAT_CHECK
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            context.startForegroundService(serviceIntent)
-        } else {
-            context.startService(serviceIntent)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(serviceIntent)
+            } else {
+                context.startService(serviceIntent)
+            }
+        } catch (e: Exception) {
+            Log.w("MqttHeartbeatReceiver", "无法在后台唤醒前台服务: ${e.message}")
         }
     }
 }

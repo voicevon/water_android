@@ -9,7 +9,6 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -20,7 +19,6 @@ import com.water.von.data.AppPreferences
 import com.water.von.data.AppStateRepository
 import com.water.von.data.ControlResponse
 import com.water.von.data.LogManager
-import com.water.von.data.StateUpdateEvent
 import com.water.von.data.ThermalDataStore
 import com.water.von.receiver.MqttHeartbeatReceiver
 import com.water.von.utils.MqttTopics
@@ -32,6 +30,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.eclipse.paho.client.mqttv3.IMqttDeliveryToken
 import org.eclipse.paho.client.mqttv3.MqttCallbackExtended
 import org.eclipse.paho.client.mqttv3.MqttClient
@@ -41,6 +41,7 @@ import org.eclipse.paho.client.mqttv3.MqttMessage
 import org.eclipse.paho.client.mqttv3.persist.MemoryPersistence
 import org.json.JSONObject
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * 污水采样监控前台常驻网络连接服务（精简版）
@@ -95,12 +96,12 @@ class MqttService : Service() {
 
             val json = JSONObject().apply { put("command", "stop") }
             publish(MqttTopics.SENSOR_CONTROL_TOPIC, json.toString(), qos = 2)
-            MqttBus.sendCommand(MqttCommand.Unsubscribe(MqttTopics.SENSOR_STATUS_TOPIC))
         }
     }
 
     private val serviceJob = SupervisorJob()
     private val serviceScope = CoroutineScope(Dispatchers.IO + serviceJob)
+    private val mqttConnectMutex = Mutex()
 
     private lateinit var prefs: AppPreferences
     private lateinit var logManager: LogManager
@@ -109,11 +110,11 @@ class MqttService : Service() {
     private lateinit var bleScanner: BleThermalScanner
     private lateinit var photoController: PeriodicPhotoController
 
+    @Volatile
     private var mqttClient: MqttClient? = null
+    @Volatile
     private var isServiceRunning = false
-    private var mqttWakeLock: PowerManager.WakeLock? = null
-    private var wifiLock: WifiManager.WifiLock? = null
-    private val lastChannelStages = mutableMapOf<Int, Int>()
+    private val lastChannelStages = ConcurrentHashMap<Int, Int>()
 
     @Volatile
     private var shouldReconnect = true
@@ -166,6 +167,7 @@ class MqttService : Service() {
                     is MqttCommand.Subscribe -> subscribeInternal(cmd.topic)
                     is MqttCommand.Unsubscribe -> unsubscribeInternal(cmd.topic)
                     is MqttCommand.Reconnect -> {
+                        lastChannelStages.clear()
                         shouldReconnect = true
                         reconnectDelay = 2000L
                         connectMqtt()
@@ -197,20 +199,29 @@ class MqttService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (!isServiceRunning || intent?.action == ACTION_HEARTBEAT_CHECK) {
+            try {
+                startForegroundNotification()
+            } catch (e: Exception) {
+                Log.e(TAG, "启动前台通知失败: ${e.message}")
+            }
+        }
         if (!isServiceRunning) {
             isServiceRunning = true
-            startForegroundNotification()
-            acquireMqttLocks()
             shouldReconnect = true
             connectMqtt()
         }
 
         if (intent?.action == ACTION_HEARTBEAT_CHECK) {
-            if (mqttClient?.isConnected == true) {
-                addConsoleLog("[Doze心跳] MQTT 连接正常，继续保持")
-            } else {
-                addConsoleLog("[Doze心跳] MQTT 已断开，触发重连")
-                if (shouldReconnect) connectMqtt()
+            serviceScope.launch {
+                withShortWakeLock("von_admin:MqttHeartbeatWakeLock") {
+                    if (mqttClient?.isConnected == true) {
+                        addConsoleLog("[Doze心跳] MQTT 连接正常，继续保持")
+                    } else {
+                        addConsoleLog("[Doze心跳] MQTT 已断开，触发重连")
+                        if (shouldReconnect) connectMqtt()
+                    }
+                }
             }
             scheduleNextHeartbeat()
         }
@@ -268,80 +279,87 @@ class MqttService : Service() {
 
     private fun connectMqtt() {
         reconnectJob?.cancel()
-        reconnectJob = serviceScope.launch {
-            val cfg = prefs.getMqttBrokerConfig()
-            val brokerUrl = "tcp://${cfg.brokerIp}:${cfg.brokerPort}"
-            val clientId = cfg.clientId.ifEmpty { "WaterAdmin_${UUID.randomUUID().toString().take(8)}" }
+        serviceScope.launch {
+            mqttConnectMutex.withLock {
+                if (!shouldReconnect) return@withLock
+                withShortWakeLock("von_admin:MqttConnectWakeLock") {
+                    val cfg = prefs.getMqttBrokerConfig()
+                    val brokerUrl = "tcp://${cfg.brokerIp}:${cfg.brokerPort}"
+                    val clientId = cfg.clientId.ifEmpty { "WaterAdmin_${UUID.randomUUID().toString().take(8)}" }
 
-            addConsoleLog("尝试连接至 MQTT Broker: $brokerUrl...")
-            isConnecting = true
-            try {
-                try {
-                    if (mqttClient?.isConnected == true) mqttClient?.disconnect()
-                    mqttClient?.close()
-                } catch (_: Exception) {}
-                mqttClient = null
+                    addConsoleLog("尝试连接至 MQTT Broker: $brokerUrl...")
+                    isConnecting = true
+                    try {
+                        try {
+                            if (mqttClient?.isConnected == true) mqttClient?.disconnectForcibly(500, 500)
+                            mqttClient?.close()
+                        } catch (_: Exception) {}
+                        mqttClient = null
 
-                mqttClient = MqttClient(brokerUrl, clientId, MemoryPersistence())
-                val options = MqttConnectOptions().apply {
-                    userName = cfg.username
-                    password = cfg.password.toCharArray()
-                    isCleanSession = true
-                    connectionTimeout = 10
-                    keepAliveInterval = 20
-                }
-
-                mqttClient?.setCallback(object : MqttCallbackExtended {
-                    override fun connectComplete(reconnect: Boolean, serverURI: String?) {
-                        AppStateRepository.setConnected(true)
-                        reconnectDelay = 2000L
-                        lastPhotoRefreshMs = System.currentTimeMillis()
-                        addConsoleLog("MQTT 连接成功: $serverURI")
-                        subscribeToTopics()
-                        scheduleNextHeartbeat()
-                    }
-
-                    override fun connectionLost(cause: Throwable?) {
-                        AppStateRepository.setConnected(false)
-                        addConsoleLog("MQTT 连接丢失: ${cause?.message}")
-                        if (shouldReconnect) triggerReconnection()
-                    }
-
-                    override fun messageArrived(topic: String?, message: MqttMessage?) {
-                        if (topic != null && message != null) {
-                            handleIncomingMessage(topic, message)
+                        val newClient = MqttClient(brokerUrl, clientId, MemoryPersistence())
+                        val options = MqttConnectOptions().apply {
+                            userName = cfg.username
+                            password = cfg.password.toCharArray()
+                            isCleanSession = true
+                            connectionTimeout = 10
+                            keepAliveInterval = 20
                         }
-                    }
 
-                    override fun deliveryComplete(token: IMqttDeliveryToken?) {
-                        val payload = try {
-                            token?.message?.let { String(it.payload, Charsets.UTF_8) } ?: "<unknown>"
-                        } catch (_: Exception) { "<unknown>" }
-                        addConsoleLog("Broker 已确认收到消息 ✓ payload=$payload")
-                    }
-                })
+                        newClient.setCallback(object : MqttCallbackExtended {
+                            override fun connectComplete(reconnect: Boolean, serverURI: String?) {
+                                if (!shouldReconnect) return
+                                AppStateRepository.setConnected(true)
+                                reconnectDelay = 2000L
+                                lastPhotoRefreshMs = System.currentTimeMillis()
+                                addConsoleLog("MQTT 连接成功: $serverURI")
+                                serviceScope.launch(Dispatchers.IO) {
+                                    subscribeToTopics()
+                                }
+                                scheduleNextHeartbeat()
+                            }
 
-                mqttClient?.connect(options)
-            } catch (e: Exception) {
-                addConsoleLog("MQTT 连接失败异常: ${e.message}")
-                AppStateRepository.setConnected(false)
-                if (shouldReconnect) triggerReconnection()
-            } finally {
-                isConnecting = false
+                            override fun connectionLost(cause: Throwable?) {
+                                AppStateRepository.setConnected(false)
+                                addConsoleLog("MQTT 连接丢失: ${cause?.message}")
+                                if (shouldReconnect) triggerReconnection()
+                            }
+
+                            override fun messageArrived(topic: String?, message: MqttMessage?) {
+                                if (topic != null && message != null) {
+                                    handleIncomingMessage(topic, message)
+                                }
+                            }
+
+                            override fun deliveryComplete(token: IMqttDeliveryToken?) {
+                                val payload = try {
+                                    token?.message?.let { String(it.payload, Charsets.UTF_8) } ?: "<unknown>"
+                                } catch (_: Exception) { "<unknown>" }
+                                addConsoleLog("Broker 已确认收到消息 ✓ payload=$payload")
+                            }
+                        })
+
+                        mqttClient = newClient
+                        newClient.connect(options)
+                    } catch (e: Exception) {
+                        addConsoleLog("MQTT 连接失败异常: ${e.message}")
+                        AppStateRepository.setConnected(false)
+                        if (shouldReconnect) triggerReconnection()
+                    } finally {
+                        isConnecting = false
+                    }
+                }
             }
         }
     }
 
     private fun subscribeToTopics() {
+        val client = mqttClient ?: return
         try {
-            mqttClient?.subscribe(MqttTopics.SYSTEM_STATUS, 1)
-            mqttClient?.subscribe(MqttTopics.SYSTEM_INFO, 1)
-            mqttClient?.subscribe(MqttTopics.PHOTO_WILDCARD, 1)
-            mqttClient?.subscribe(MqttTopics.SENSOR_STATUS_TOPIC, 1)
-            mqttClient?.subscribe(MqttTopics.CONTROL_RESPONSE_TOPIC, 1)
-            mqttClient?.subscribe(MqttTopics.CONTROL_RESPONSE_WILDCARD, 1)
-            mqttClient?.subscribe(MqttTopics.ALARM_TOPIC, 1)
-            addConsoleLog("已成功订阅监控与控制主题队列（含 Retained 告警与 Control Response）")
+            client.subscribe(MqttTopics.SYSTEM_STATUS, 1)
+            client.subscribe(MqttTopics.PHOTO_WILDCARD, 1)
+            client.subscribe(MqttTopics.SENSOR_STATUS_TOPIC, 1)
+            client.subscribe(MqttTopics.CONTROL_RESPONSE_TOPIC, 1)
+            addConsoleLog("已成功订阅监控与控制主题队列")
         } catch (e: Exception) {
             addConsoleLog("订阅主题失败: ${e.message}")
         }
@@ -407,10 +425,8 @@ class MqttService : Service() {
         when {
             topic == MqttTopics.SENSOR_STATUS_TOPIC -> handleThermalSensorMessage(payloadBytes)
             topic == MqttTopics.SYSTEM_STATUS -> handleSystemStatusMessage(payloadBytes)
-            topic == MqttTopics.SYSTEM_INFO -> AppStateRepository.setSystemInfo(String(payloadBytes, Charsets.UTF_8))
             topic.startsWith("water/photo/status/") -> handlePhotoMessage(topic, payloadBytes)
-            topic == MqttTopics.ALARM_TOPIC -> handleRetainedAlarmMessage(payloadBytes)
-            topic.endsWith("/control/response") -> handleControlResponseMessage(payloadBytes)
+            topic == MqttTopics.CONTROL_RESPONSE_TOPIC -> handleControlResponseMessage(payloadBytes)
         }
     }
 
@@ -418,9 +434,8 @@ class MqttService : Service() {
         try {
             val jsonStr = String(payloadBytes, Charsets.UTF_8)
             val frame = ThermalProtocolParser.parseMqttJson(jsonStr) ?: return
-            if (frame.deviceName.isNotEmpty()) {
-                AppStateRepository.setDetectedSensorDeviceName(frame.deviceName)
-                if (frame.deviceName != AppStateRepository.stationEnglishName.value) return
+            if (frame.deviceName.isNotEmpty() && frame.deviceName != AppStateRepository.stationEnglishName.value) {
+                return
             }
             AppStateRepository.setLatestThermalFrame(frame)
 
@@ -487,10 +502,8 @@ class MqttService : Service() {
 
     private fun handleSystemStatusMessage(payloadBytes: ByteArray) {
         val raw = String(payloadBytes, Charsets.UTF_8)
-        AppStateRepository.setSystemStatus(raw)
         try {
             val root = JSONObject(raw)
-            val uptime = root.optLong("uptime_seconds", 0L)
             val sensorsArr = root.optJSONArray("sensors") ?: return
             for (i in 0 until sensorsArr.length()) {
                 val obj = sensorsArr.optJSONObject(i) ?: continue
@@ -500,34 +513,16 @@ class MqttService : Service() {
                 if (stage == -1) continue
                 val detected = obj.optBoolean("detected", false)
                 val remark = obj.optString("remark", "")
-                val expectedDurSec = obj.optInt("expected_dur_sec", 0)
-                val pumpTime = obj.optInt("pump_work_sec", 10)
-                val stageStartSec = obj.optLong("stage_start_sec", 0L)
 
                 if (lastChannelStages[sensorId] != stage) {
                     lastChannelStages[sensorId] = stage
-                    val elapsed = (uptime - stageStartSec).toInt().coerceAtLeast(0)
                     val waterStateText = if (detected) "有水" else "无水"
                     val msgText = "通道${sensorId}（${waterStateText}）状态跳转：${remark}"
-                    val logEntry = logManager.writeLog(channel = sensorId, level = "INFO", message = msgText)
-                    AppStateRepository.updateChannelLog(sensorId, logEntry)
-                    AppStateRepository.setStateUpdate(
-                        StateUpdateEvent(sensorId, stage, expectedDurSec / 60f, pumpTime, elapsed)
-                    )
+                    logManager.writeLog(channel = sensorId, level = "INFO", message = msgText)
                 }
             }
         } catch (e: Exception) {
             Log.e(TAG, "解析 SYSTEM_STATUS JSON 失败: ${e.message}")
-        }
-    }
-
-    private fun handleRetainedAlarmMessage(payloadBytes: ByteArray) {
-        val payload = String(payloadBytes, Charsets.UTF_8).trim()
-        if (payload.isNotEmpty()) {
-            addConsoleLog("⭐ Retained 告警被动补发收到: $payload")
-            alarmController.showAlarmNotification("📡 断线期间告警补发", "重连后检测到未处理的告警: $payload")
-        } else {
-            addConsoleLog("Retained 告警已由设备端清除（告警状态已恢复）")
         }
     }
 
@@ -543,6 +538,9 @@ class MqttService : Service() {
                 name = json.optString("name", ""),
                 msg = json.optString("msg", "")
             )
+            if (resp.name.isNotEmpty() && resp.name != AppStateRepository.stationEnglishName.value) {
+                return
+            }
             AppStateRepository.setLatestControlResponse(resp)
             addConsoleLog("收到控制响应: from=${resp.from}, action=${resp.action}, status=${resp.status}, event=${resp.event}")
         } catch (e: Exception) {
@@ -550,53 +548,23 @@ class MqttService : Service() {
         }
     }
 
-    private fun disconnectMqtt() {
-        try {
-            if (mqttClient?.isConnected == true) mqttClient?.disconnect()
-            mqttClient?.close()
-            mqttClient = null
-            AppStateRepository.setConnected(false)
-            addConsoleLog("已断开 MQTT 连接")
-        } catch (e: Exception) {
-            Log.e(TAG, "断开连接失败: ${e.message}")
-        }
-    }
-
-    private fun acquireMqttLocks() {
-        try {
-            if (mqttWakeLock?.isHeld != true) {
-                val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-                mqttWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "von_admin:MqttWakeLock")
-                mqttWakeLock?.acquire()
-                addConsoleLog("已获取 MQTT PARTIAL_WAKE_LOCK")
+    private inline fun <T> withShortWakeLock(tag: String, timeoutMs: Long = 15_000L, block: () -> T): T {
+        val wakeLock = try {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, tag).apply {
+                acquire(timeoutMs)
             }
         } catch (e: Exception) {
-            Log.e(TAG, "获取 WakeLock 失败: ${e.message}")
+            Log.e(TAG, "获取短时 WakeLock 失败: ${e.message}")
+            null
         }
-        try {
-            if (wifiLock?.isHeld != true) {
-                val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-                val lockMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY
-                } else {
-                    @Suppress("DEPRECATION")
-                    WifiManager.WIFI_MODE_FULL_HIGH_PERF
-                }
-                wifiLock = wm.createWifiLock(lockMode, "von_admin:MqttWifiLock")
-                wifiLock?.acquire()
-                addConsoleLog("已获取 MQTT WifiLock")
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "获取 WifiLock 失败: ${e.message}")
+        return try {
+            block()
+        } finally {
+            try {
+                if (wakeLock?.isHeld == true) wakeLock.release()
+            } catch (_: Exception) {}
         }
-    }
-
-    private fun releaseMqttLocks() {
-        try { if (mqttWakeLock?.isHeld == true) mqttWakeLock?.release() } catch (_: Exception) {}
-        try { if (wifiLock?.isHeld == true) wifiLock?.release() } catch (_: Exception) {}
-        mqttWakeLock = null
-        wifiLock = null
-        addConsoleLog("已释放 MQTT WakeLock + WifiLock")
     }
 
     private fun scheduleNextHeartbeat() {
@@ -649,17 +617,32 @@ class MqttService : Service() {
         bleScanner.stop()
         photoController.stop()
         cancelHeartbeat()
-        releaseMqttLocks()
         alarmController.shutdown()
-        runBlocking { dataStore.flushBlocking() }
 
         AppStateRepository.setMqttDebugging(false)
         AppStateRepository.activeSensorPrefix = null
         shouldReconnect = false
-        reconnectJob?.cancel()
-        disconnectMqtt()
-        serviceJob.cancel()
         isServiceRunning = false
+        reconnectJob?.cancel()
+        val clientToClose = mqttClient
+        mqttClient = null
+        val store = dataStore
+        serviceJob.cancel()
+        Thread {
+            try {
+                runBlocking { store.flushBlocking() }
+            } catch (_: Exception) {}
+            try {
+                if (clientToClose?.isConnected == true) {
+                    clientToClose.disconnectForcibly(500, 500)
+                }
+                clientToClose?.close()
+            } catch (_: Exception) {}
+        }.apply {
+            isDaemon = true
+            start()
+        }
+        AppStateRepository.setConnected(false)
         addConsoleLog("MqttService 已销毁")
         super.onDestroy()
     }

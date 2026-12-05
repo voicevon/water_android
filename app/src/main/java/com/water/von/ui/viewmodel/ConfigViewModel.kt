@@ -21,8 +21,8 @@ class ConfigViewModel(application: Application) : AndroidViewModel(application) 
     private val _brokerIp = MutableStateFlow("")
     val brokerIp: StateFlow<String> = _brokerIp.asStateFlow()
 
-    private val _brokerPort = MutableStateFlow(MqttBrokerConfig.DEFAULT_BROKER_PORT)
-    val brokerPort: StateFlow<Int> = _brokerPort.asStateFlow()
+    private val _brokerPortText = MutableStateFlow(MqttBrokerConfig.DEFAULT_BROKER_PORT.toString())
+    val brokerPortText: StateFlow<String> = _brokerPortText.asStateFlow()
 
     private val _username = MutableStateFlow("")
     val username: StateFlow<String> = _username.asStateFlow()
@@ -41,7 +41,9 @@ class ConfigViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun updateBrokerIp(value: String) { _brokerIp.value = value }
-    fun updateBrokerPort(value: Int) { _brokerPort.value = value.coerceIn(1, 65535) }
+    fun updateBrokerPortText(value: String) {
+        _brokerPortText.value = value.filter { it.isDigit() }.take(5)
+    }
     fun updateUsername(value: String) { _username.value = value }
     fun updatePassword(value: String) { _password.value = value }
     fun updateClientId(value: String) { _clientId.value = value }
@@ -49,17 +51,23 @@ class ConfigViewModel(application: Application) : AndroidViewModel(application) 
     fun loadConfig() {
         val cfg = prefs.getMqttBrokerConfig()
         _brokerIp.value = cfg.brokerIp
-        _brokerPort.value = cfg.brokerPort
+        _brokerPortText.value = cfg.brokerPort.toString()
         _username.value = cfg.username
         _password.value = cfg.password
         _clientId.value = cfg.clientId
     }
 
-    fun saveAndConnect() {
+    fun saveAndConnect(): Boolean {
+        val parsedPort = _brokerPortText.value.toIntOrNull()
+        if (parsedPort == null || parsedPort !in 1..65535) {
+            return false
+        }
+        val safeIp = _brokerIp.value.trim().ifEmpty { MqttBrokerConfig.DEFAULT_BROKER_IP }
+        _brokerIp.value = safeIp
         prefs.saveMqttBrokerConfig(
             MqttBrokerConfig(
-                brokerIp = _brokerIp.value,
-                brokerPort = _brokerPort.value,
+                brokerIp = safeIp,
+                brokerPort = parsedPort,
                 username = _username.value,
                 password = _password.value,
                 clientId = _clientId.value
@@ -67,5 +75,6 @@ class ConfigViewModel(application: Application) : AndroidViewModel(application) 
         )
         MqttService.startService(getApplication())
         MqttBus.sendCommand(MqttCommand.Reconnect)
+        return true
     }
 }

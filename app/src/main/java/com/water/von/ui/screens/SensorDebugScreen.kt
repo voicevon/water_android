@@ -2,7 +2,6 @@ package com.water.von.ui.screens
 
 import android.Manifest
 import android.app.Activity
-import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import android.view.WindowManager
@@ -25,6 +24,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -36,6 +36,7 @@ import com.water.von.data.ProbeType
 import com.water.von.data.ThermalChannelPoint
 import com.water.von.data.ThermalCyclePoint
 import com.water.von.data.ThermalState
+import com.water.von.ui.components.BleLiveDualChart
 import com.water.von.ui.components.ThermalCycleTripleChart
 import com.water.von.ui.viewmodel.SensorDebugViewModel
 import kotlinx.coroutines.delay
@@ -83,11 +84,6 @@ fun SensorDebugScreen(
     val mqttLiveAll = remember(mqttLive0, mqttLive1, mqttLive2) { arrayOf(mqttLive0, mqttLive1, mqttLive2) }
     val packetCountMqtt by viewModel.packetCountMqtt.collectAsState()
 
-    val bleCycles0 by viewModel.cyclePointsBle[0].collectAsState()
-    val bleCycles1 by viewModel.cyclePointsBle[1].collectAsState()
-    val bleCycles2 by viewModel.cyclePointsBle[2].collectAsState()
-    val bleCyclesAll = remember(bleCycles0, bleCycles1, bleCycles2) { arrayOf(bleCycles0, bleCycles1, bleCycles2) }
-
     val mqttCycles0 by viewModel.cyclePointsMqtt[0].collectAsState()
     val mqttCycles1 by viewModel.cyclePointsMqtt[1].collectAsState()
     val mqttCycles2 by viewModel.cyclePointsMqtt[2].collectAsState()
@@ -103,9 +99,9 @@ fun SensorDebugScreen(
     }
 
     val activeLiveAll = if (debugMode == "MQTT") mqttLiveAll else bleLiveAll
-    val activeCyclesAll = if (debugMode == "MQTT") mqttCyclesAll else bleCyclesAll
-    val currentLivePoint = activeLiveAll[selectedChannel].lastOrNull() ?: ThermalChannelPoint()
-    val currentCycles = activeCyclesAll[selectedChannel]
+    val currentLivePoints = activeLiveAll[selectedChannel]
+    val currentLivePoint = currentLivePoints.lastOrNull() ?: ThermalChannelPoint()
+    val currentCycles = if (debugMode == "MQTT") mqttCyclesAll[selectedChannel] else emptyList()
     val rxCount = if (debugMode == "MQTT") packetCountMqtt else packetCountBle
 
     val displayCycle: ThermalCyclePoint? = remember(currentCycles, inspectedCycleIndex) {
@@ -148,11 +144,6 @@ fun SensorDebugScreen(
     }
 
     val activity = context as? Activity
-    DisposableEffect(activity) {
-        val originalOrientation = activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-        onDispose { activity?.requestedOrientation = originalOrientation }
-    }
     DisposableEffect(Unit) {
         activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onDispose { activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
@@ -236,48 +227,12 @@ fun SensorDebugScreen(
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        // 1. 通道选择器 + 实时状态
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                listOf("CH1", "CH2", "CH3").forEachIndexed { index, name ->
-                                    val livePt = activeLiveAll[index].lastOrNull()
-                                    val stateColor = thermalStateColor(livePt?.state ?: ThermalState.WAIT)
-                                    val heatMark = if (livePt?.heating == true) "🔥" else ""
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.clickable { selectedChannel = index }
-                                    ) {
-                                        RadioButton(
-                                            selected = selectedChannel == index,
-                                            onClick = { selectedChannel = index },
-                                            modifier = Modifier.size(22.dp)
-                                        )
-                                        Text(
-                                            text = "$name$heatMark",
-                                            fontWeight = if (selectedChannel == index) FontWeight.Bold else FontWeight.Normal,
-                                            fontSize = 12.sp,
-                                            color = stateColor,
-                                            modifier = Modifier.padding(start = 3.dp)
-                                        )
-                                    }
-                                }
-                            }
-                            val liveTempStr = currentLivePoint.tempC?.let { String.format(Locale.US, "%.2f℃", it) } ?: "--"
-                            Text(
-                                text = "实时 $liveTempStr",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                fontFamily = FontFamily.Monospace,
-                                color = if (currentLivePoint.heating) Color(0xFFDC2626) else MaterialTheme.colorScheme.primary
-                            )
-                        }
+                        // 1. 通道选择器（三通道等宽卡片，显示实时温度/状态/加热标识）
+                        ChannelSelectorBar(
+                            activeLiveAll = activeLiveAll,
+                            selectedChannel = selectedChannel,
+                            onSelectChannel = { selectedChannel = it }
+                        )
 
                         if (activeAlarms.isNotEmpty()) {
                             Button(
@@ -292,52 +247,88 @@ fun SensorDebugScreen(
                             }
                         }
 
-                        // 2. 顶部衰减比计算公式卡片（支持显示准星选中的历史轮次）
-                        CycleFormulaCard(
-                            channelIndex = selectedChannel,
-                            cycle = displayCycle,
-                            cycleOrdinal = displayCycleOrdinal,
-                            totalCycles = currentCycles.size,
-                            isInspectingHistory = inspectedCycleIndex != null,
-                            livePoint = currentLivePoint,
-                            onResetToLatest = { inspectedCycleIndex = null }
-                        )
+                        // 2. 顶部信息卡片（MQTT 模式显示周期公式卡；BLE 模式显示 1Hz 实时状态摘要卡）
+                        if (debugMode == "MQTT") {
+                            CycleFormulaCard(
+                                channelIndex = selectedChannel,
+                                cycle = displayCycle,
+                                cycleOrdinal = displayCycleOrdinal,
+                                totalCycles = currentCycles.size,
+                                isInspectingHistory = inspectedCycleIndex != null,
+                                livePoint = currentLivePoint,
+                                onResetToLatest = { inspectedCycleIndex = null }
+                            )
+                        } else {
+                            val bleBusV5Ok = latestThermalFrame?.takeIf { it.source == "BLE" }?.busV5Ok ?: true
+                            val bleCalibrating = latestThermalFrame?.takeIf { it.source == "BLE" }?.calibrating ?: false
+                            BleLiveSummaryCard(
+                                channelIndex = selectedChannel,
+                                livePoint = currentLivePoint,
+                                busV5Ok = bleBusV5Ok,
+                                calibrating = bleCalibrating
+                            )
+                        }
 
-                        // 3. 状态提示行
+                        // 3. 图表元数据提示行
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(8.dp)
-                                        .background(thermalStateColor(currentLivePoint.state), shape = CircleShape)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = if (currentCycles.isNotEmpty()) "轻点或拖动曲线查任意周期" else "等待固件完成首个脉冲周期",
-                                    fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
                             Text(
-                                text = "周期 ${currentCycles.size}/${AppStateRepository.MAX_CYCLE_POINTS} · RX $rxCount",
+                                text = if (debugMode == "MQTT") {
+                                    if (currentCycles.isNotEmpty()) "周期特征（轻点/拖动查历史）" else "等待首个脉冲周期"
+                                } else {
+                                    if (currentLivePoints.isNotEmpty()) "1Hz 实时趋势" else "等待 BLE 0xFFFF 主广播"
+                                },
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = if (debugMode == "MQTT") {
+                                    "周期 ${currentCycles.size}/${AppStateRepository.MAX_CYCLE_POINTS} · RX $rxCount"
+                                } else {
+                                    "采样 ${currentLivePoints.size}/${AppStateRepository.MAX_DEBUG_POINTS} · RX $rxCount"
+                                },
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 fontFamily = FontFamily.Monospace
                             )
                         }
 
-                        // 4. 三联对齐周期特征主图（温度 + 温降 + 衰减比）
+                        // 4. 波形主图（MQTT：三联周期特征图；BLE：1Hz 实时双联波形图）
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(430.dp)
                                 .background(Color(0xFF0F172A), RoundedCornerShape(8.dp))
                         ) {
-                            if (currentCycles.isEmpty()) {
+                            if (debugMode == "BLE") {
+                                if (currentLivePoints.isEmpty()) {
+                                    Column(
+                                        modifier = Modifier.align(Alignment.Center).padding(16.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = "等待 CH${selectedChannel + 1} BLE 实时温度帧...",
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 13.sp
+                                        )
+                                        Text(
+                                            text = "正在监听 FengBLE 0xFFFF 1Hz 主广播",
+                                            color = Color.LightGray,
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                } else {
+                                    BleLiveDualChart(
+                                        points = currentLivePoints,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                            } else if (currentCycles.isEmpty()) {
                                 Column(
                                     modifier = Modifier.align(Alignment.Center).padding(16.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -413,24 +404,376 @@ fun SensorDebugScreen(
                             }
                         }
 
-                        Button(
+                        OutlinedButton(
                             onClick = {
                                 inspectedCycleIndex = null
                                 viewModel.clearHistory()
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                            shape = RoundedCornerShape(8.dp),
                             modifier = Modifier
                                 .align(Alignment.CenterHorizontally)
-                                .width(130.dp)
                                 .height(36.dp),
-                            contentPadding = PaddingValues(0.dp)
+                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 0.dp)
                         ) {
-                            Text("清空历史曲线", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text("清空历史曲线", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ChannelSelectorBar(
+    activeLiveAll: Array<List<ThermalChannelPoint>>,
+    selectedChannel: Int,
+    onSelectChannel: (Int) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        for (index in 0..2) {
+            val livePt = activeLiveAll[index].lastOrNull()
+            val isSelected = selectedChannel == index
+            val stateColor = thermalStateColor(livePt?.state ?: ThermalState.WAIT)
+
+            Surface(
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable { onSelectChannel(index) },
+                shape = RoundedCornerShape(10.dp),
+                color = if (isSelected) {
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+                } else {
+                    MaterialTheme.colorScheme.surface
+                },
+                border = BorderStroke(
+                    width = if (isSelected) 1.5.dp else 1.dp,
+                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                )
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp, vertical = 7.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .background(
+                                    color = if (livePt != null) stateColor else MaterialTheme.colorScheme.outline,
+                                    shape = CircleShape
+                                )
+                        )
+                        Text(
+                            text = "CH${index + 1}",
+                            fontSize = 13.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1
+                        )
+                        if (livePt?.heating == true) {
+                            Text(text = "🔥", fontSize = 11.sp, maxLines = 1)
+                        }
+                    }
+
+                    val tempCompact = livePt?.tempC?.let { String.format(Locale.US, "%.1f℃", it) } ?: "--"
+                    val subLabel = if (livePt != null) "$tempCompact ${livePt.state.chineseName}" else "未接入"
+                    Text(
+                        text = subLabel,
+                        fontSize = 10.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = if (livePt != null) FontWeight.Medium else FontWeight.Normal,
+                        color = if (livePt != null) stateColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BleLiveSummaryCard(
+    channelIndex: Int,
+    livePoint: ThermalChannelPoint,
+    busV5Ok: Boolean,
+    calibrating: Boolean
+) {
+    val stateColor = thermalStateColor(livePoint.state)
+    val tempNumStr = livePoint.tempC?.let { String.format(Locale.US, "%.2f", it) } ?: "--"
+    val ratioNumStr = livePoint.coolRatio?.let { String.format(Locale.US, "%.1f", it * 100f) } ?: "--"
+    val busStr = if (livePoint.busV5 > 0f) String.format(Locale.US, "%.2fV", livePoint.busV5) else "--"
+    val busWarn = livePoint.busV5 > 0f && !busV5Ok
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        border = BorderStroke(1.dp, stateColor.copy(alpha = 0.4f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            // 第一层：状态标签栏（通道 + 探头材质 | 加热态 + 液位判定态）
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "CH${channelIndex + 1}",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1
+                    )
+                    ProbeTypeBadge(livePoint.probeType)
+                    if (calibrating) {
+                        Surface(
+                            color = Color(0xFFD97706).copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Text(
+                                text = "校准中",
+                                color = Color(0xFFD97706),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    HeatingStatusBadge(heating = livePoint.heating)
+                    ThermalStateBadge(state = livePoint.state)
+                }
+            }
+
+            // 第二层：核心遥测双主指标（实时温度 / 冷却衰减比）
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                PrimaryMetricTile(
+                    label = "实时温度",
+                    valueText = tempNumStr,
+                    unitText = if (livePoint.tempC != null) "℃" else null,
+                    accentColor = if (livePoint.heating) Color(0xFFEA580C) else Color(0xFF0284C7),
+                    modifier = Modifier.weight(1f)
+                )
+                PrimaryMetricTile(
+                    label = "冷却衰减比",
+                    valueText = ratioNumStr,
+                    unitText = if (livePoint.coolRatio != null) "%" else null,
+                    accentColor = Color(0xFFD97706),
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            // 第三层：诊断底栏（判定阈值 + 5V 母线电压）
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Text(
+                        text = "判定阈值",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = String.format(Locale.US, "有液>%.0f%%", livePoint.ratioLiquid * 100f),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFamily = FontFamily.Monospace,
+                        color = Color(0xFFDC2626),
+                        maxLines = 1
+                    )
+                    Text(
+                        text = "·",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = String.format(Locale.US, "空管<%.0f%%", livePoint.ratioEmpty * 100f),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFamily = FontFamily.Monospace,
+                        color = Color(0xFF16A34A),
+                        maxLines = 1
+                    )
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "5V母线",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = busStr,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace,
+                        color = if (busWarn) Color(0xFFDC2626) else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PrimaryMetricTile(
+    label: String,
+    valueText: String,
+    unitText: String?,
+    accentColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        shape = RoundedCornerShape(10.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = label,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
+            Row(
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = valueText,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace,
+                    color = accentColor,
+                    maxLines = 1
+                )
+                if (unitText != null) {
+                    Text(
+                        text = unitText,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = accentColor.copy(alpha = 0.85f),
+                        maxLines = 1,
+                        modifier = Modifier.padding(bottom = 2.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProbeTypeBadge(probeType: ProbeType) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = RoundedCornerShape(6.dp)
+    ) {
+        Text(
+            text = probeType.chineseName,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+        )
+    }
+}
+
+@Composable
+private fun HeatingStatusBadge(heating: Boolean) {
+    val bgColor = if (heating) Color(0xFFF97316).copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+    val dotColor = if (heating) Color(0xFFEA580C) else MaterialTheme.colorScheme.outline
+    val textColor = if (heating) Color(0xFFEA580C) else MaterialTheme.colorScheme.onSurfaceVariant
+
+    Surface(
+        color = bgColor,
+        shape = RoundedCornerShape(6.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .background(dotColor, shape = CircleShape)
+            )
+            Text(
+                text = if (heating) "加热中" else "未加热",
+                color = textColor,
+                fontSize = 11.sp,
+                fontWeight = if (heating) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun ThermalStateBadge(state: ThermalState) {
+    Surface(
+        color = thermalStateColor(state),
+        shape = RoundedCornerShape(6.dp)
+    ) {
+        Text(
+            text = state.chineseName,
+            color = Color.White,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+        )
     }
 }
 
@@ -455,14 +798,16 @@ private fun CycleFormulaCard(
 
     Card(
         modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-        border = BorderStroke(1.dp, stateColor.copy(alpha = 0.35f))
+        border = BorderStroke(1.dp, stateColor.copy(alpha = 0.4f))
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -474,38 +819,35 @@ private fun CycleFormulaCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = if (cycle != null) "CH${channelIndex + 1} · 第 #$cycleOrdinal/$totalCycles 轮" else "CH${channelIndex + 1} · 暂无周期",
+                        text = if (cycle != null) "CH${channelIndex + 1} · #$cycleOrdinal/$totalCycles" else "CH${channelIndex + 1} · 暂无周期",
                         fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp
+                        fontSize = 14.sp,
+                        maxLines = 1
                     )
-                    Surface(
-                        color = stateColor.copy(alpha = 0.14f),
-                        shape = RoundedCornerShape(4.dp)
-                    ) {
-                        Text(
-                            text = "${state.chineseName} (${probe.chineseName})",
-                            color = stateColor,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
+                    ProbeTypeBadge(probe)
                 }
 
-                if (isInspectingHistory) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.clickable(onClick = onResetToLatest)
-                    ) {
-                        Text(
-                            text = "回到最新",
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                        )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (isInspectingHistory) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.clickable(onClick = onResetToLatest)
+                        ) {
+                            Text(
+                                text = "回到最新",
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
                     }
+                    ThermalStateBadge(state)
                 }
             }
 
@@ -515,14 +857,21 @@ private fun CycleFormulaCard(
                 val fTm = cycle.tMid?.let { String.format(Locale.US, "%.2f", it) } ?: "--"
                 val fTe = cycle.tEnd?.let { String.format(Locale.US, "%.2f", it) } ?: "--"
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    TempChip("T0", "$fT0℃", Color(0xFF64748B))
-                    TempChip(stageLabels.first, "$fTs℃", Color(0xFFDC2626))
-                    TempChip(stageLabels.second, "$fTm℃", Color(0xFFEA580C))
-                    TempChip(stageLabels.third, "$fTe℃", Color(0xFF0284C7))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 7.dp, horizontal = 4.dp)
+                    ) {
+                        TempChip("T0", "$fT0℃", Color(0xFF64748B), modifier = Modifier.weight(1f))
+                        TempChip(stageLabels.first, "$fTs℃", Color(0xFFDC2626), modifier = Modifier.weight(1f))
+                        TempChip(stageLabels.second, "$fTm℃", Color(0xFFEA580C), modifier = Modifier.weight(1f))
+                        TempChip(stageLabels.third, "$fTe℃", Color(0xFF0284C7), modifier = Modifier.weight(1f))
+                    }
                 }
 
                 val ratioStr = cycle.coolRatio?.let { String.format(Locale.US, "%.1f%%", it * 100f) } ?: "--"
@@ -564,14 +913,23 @@ private fun CycleFormulaCard(
 }
 
 @Composable
-private fun TempChip(label: String, value: String, color: Color) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(text = label, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = color)
+private fun TempChip(
+    label: String,
+    value: String,
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(text = label, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = color, maxLines = 1)
         Text(
             text = value,
             fontSize = 12.sp,
             fontWeight = FontWeight.Bold,
-            fontFamily = FontFamily.Monospace
+            fontFamily = FontFamily.Monospace,
+            maxLines = 1
         )
     }
 }

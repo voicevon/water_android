@@ -1,20 +1,15 @@
 package com.water.von.data
 
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-
-data class StateUpdateEvent(
-    val sensorId: Int,
-    val stage: Int,
-    val duration: Float,
-    val pumpTime: Int,
-    val elapsed: Int
-)
 
 data class ControlResponse(
     val cmdId: String,
@@ -38,24 +33,6 @@ object AppStateRepository {
     private val _isConnected = MutableStateFlow(false)
     val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()
 
-    private val _systemStatus = MutableStateFlow("offline")
-    val systemStatus: StateFlow<String> = _systemStatus.asStateFlow()
-
-    private val _stateUpdateFlow = MutableStateFlow<StateUpdateEvent?>(null)
-    val stateUpdateFlow: StateFlow<StateUpdateEvent?> = _stateUpdateFlow.asStateFlow()
-
-    private val _systemInfo = MutableStateFlow("未接收到数据\n---\n---")
-    val systemInfo: StateFlow<String> = _systemInfo.asStateFlow()
-
-    private val _latestLogChannel1 = MutableStateFlow<LogEntry?>(null)
-    val latestLogChannel1: StateFlow<LogEntry?> = _latestLogChannel1.asStateFlow()
-
-    private val _latestLogChannel2 = MutableStateFlow<LogEntry?>(null)
-    val latestLogChannel2: StateFlow<LogEntry?> = _latestLogChannel2.asStateFlow()
-
-    private val _latestLogChannel3 = MutableStateFlow<LogEntry?>(null)
-    val latestLogChannel3: StateFlow<LogEntry?> = _latestLogChannel3.asStateFlow()
-
     private val _latestPhotoPath = MutableStateFlow<String?>(null)
     val latestPhotoPath: StateFlow<String?> = _latestPhotoPath.asStateFlow()
 
@@ -68,8 +45,8 @@ object AppStateRepository {
     private val _latestControlResponse = MutableStateFlow<ControlResponse?>(null)
     val latestControlResponse: StateFlow<ControlResponse?> = _latestControlResponse.asStateFlow()
 
-    private val _detectedSensorDeviceName = MutableStateFlow<String?>("home")
-    val detectedSensorDeviceName: StateFlow<String?> = _detectedSensorDeviceName.asStateFlow()
+    private val _controlResponseEvents = MutableSharedFlow<ControlResponse>(extraBufferCapacity = 8)
+    val controlResponseEvents: SharedFlow<ControlResponse> = _controlResponseEvents.asSharedFlow()
 
     private val _stationChineseName = MutableStateFlow("工厂之家")
     val stationChineseName: StateFlow<String> = _stationChineseName.asStateFlow()
@@ -107,35 +84,11 @@ object AppStateRepository {
     val cyclePointsMqtt: Array<StateFlow<List<ThermalCyclePoint>>> =
         Array(3) { _cyclePointsMqtt[it].asStateFlow() }
 
-    private val _cyclePointsBle = Array(3) { MutableStateFlow<List<ThermalCyclePoint>>(emptyList()) }
-    val cyclePointsBle: Array<StateFlow<List<ThermalCyclePoint>>> =
-        Array(3) { _cyclePointsBle[it].asStateFlow() }
-
     @Volatile
     var activeSensorPrefix: String? = null
 
     fun setConnected(connected: Boolean) {
         _isConnected.value = connected
-    }
-
-    fun setSystemStatus(status: String) {
-        _systemStatus.value = status
-    }
-
-    fun setSystemInfo(info: String) {
-        _systemInfo.value = info
-    }
-
-    fun setStateUpdate(event: StateUpdateEvent) {
-        _stateUpdateFlow.value = event
-    }
-
-    fun updateChannelLog(channelId: Int, entry: LogEntry) {
-        when (channelId) {
-            1 -> _latestLogChannel1.value = entry
-            2 -> _latestLogChannel2.value = entry
-            3 -> _latestLogChannel3.value = entry
-        }
     }
 
     fun setLatestPhotoPath(path: String?) {
@@ -153,12 +106,9 @@ object AppStateRepository {
         _latestThermalFrame.value = frame
     }
 
-    fun setDetectedSensorDeviceName(name: String) {
-        _detectedSensorDeviceName.value = name
-    }
-
     fun setLatestControlResponse(response: ControlResponse) {
         _latestControlResponse.value = response
+        _controlResponseEvents.tryEmit(response)
     }
 
     fun setStationNames(englishName: String, chineseName: String) {
@@ -220,39 +170,15 @@ object AppStateRepository {
         return added
     }
 
-    fun appendBleCyclePoint(pt: ThermalCyclePoint): Boolean {
-        val idx = pt.channelIndex
-        if (idx !in 0..2 || pt.cycleId == 0) return false
-        var added = false
-        _cyclePointsBle[idx].update { current ->
-            if (current.lastOrNull()?.cycleId == pt.cycleId) {
-                current
-            } else {
-                added = true
-                val trimmed = if (current.size >= MAX_CYCLE_POINTS) current.drop(1) else current
-                trimmed + pt
-            }
-        }
-        return added
-    }
-
-    fun restoreCycleHistory(
-        mqttCycles: List<List<ThermalCyclePoint>>,
-        bleCycles: List<List<ThermalCyclePoint>>
-    ) {
+    fun restoreCycleHistory(mqttCycles: List<List<ThermalCyclePoint>>) {
         for (i in 0 until 3) {
             val m = mqttCycles.getOrElse(i) { emptyList() }
-            val b = bleCycles.getOrElse(i) { emptyList() }
             if (m.isNotEmpty()) _cyclePointsMqtt[i].value = m
-            if (b.isNotEmpty()) _cyclePointsBle[i].value = b
         }
     }
 
     fun snapshotMqttCycles(): Array<List<ThermalCyclePoint>> =
         Array(3) { _cyclePointsMqtt[it].value }
-
-    fun snapshotBleCycles(): Array<List<ThermalCyclePoint>> =
-        Array(3) { _cyclePointsBle[it].value }
 
     fun restoreThermalHistory(
         mqttHistory: List<List<ThermalChannelPoint>>,
@@ -289,7 +215,6 @@ object AppStateRepository {
             _debugDataPoints[i].value = emptyList()
             _debugDataPointsBle[i].value = emptyList()
             _cyclePointsMqtt[i].value = emptyList()
-            _cyclePointsBle[i].value = emptyList()
         }
     }
 }

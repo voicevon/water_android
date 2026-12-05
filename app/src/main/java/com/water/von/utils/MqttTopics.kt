@@ -13,13 +13,10 @@ object MqttTopics {
 
     // Subscribed Topics（动态，随站点名变化）
     val SYSTEM_STATUS: String get() = "$PREFIX/system/status"
-    val SYSTEM_INFO: String get() = "$PREFIX/system/info"
-    val ALARM_TOPIC: String get() = "$PREFIX/alarm"
 
     // Subscribed Topics（全局固定，不随站点变化）
     const val PHOTO_WILDCARD = "water/photo/status/+"
     const val SENSOR_STATUS_TOPIC = "water/sensor/status"
-    const val CONTROL_RESPONSE_WILDCARD = "water/+/control/response"
 
     // 控制平面主题（随站点名/设备名动态变化）
     val CONTROL_TOPIC: String get() = "$PREFIX/control"

@@ -33,7 +33,6 @@ class RelaySettingsViewModel(application: Application) : AndroidViewModel(applic
             if (channelIndex in list.indices) list[channelIndex] = clamped
             cur.copy(durationMinutes = list)
         }
-        prefs.saveRelaySamplingParams(_params.value)
     }
 
     fun updatePumpTime(channelIndex: Int, seconds: Int) {
@@ -43,7 +42,6 @@ class RelaySettingsViewModel(application: Application) : AndroidViewModel(applic
             if (channelIndex in list.indices) list[channelIndex] = clamped
             cur.copy(pumpTimeSeconds = list)
         }
-        prefs.saveRelaySamplingParams(_params.value)
     }
 
     /**

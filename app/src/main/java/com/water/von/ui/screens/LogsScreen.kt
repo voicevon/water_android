@@ -39,6 +39,10 @@ fun LogsScreen(viewModel: LogsViewModel = viewModel()) {
 
     var activePreviewItem by remember { mutableStateOf<LogItemUi?>(null) }
 
+    LaunchedEffect(Unit) {
+        viewModel.loadLogsFromDisk()
+    }
+
     val calendar = Calendar.getInstance()
     if (selectedDate.isNotEmpty()) {
         try {

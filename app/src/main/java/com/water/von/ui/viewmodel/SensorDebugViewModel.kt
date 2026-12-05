@@ -26,7 +26,6 @@ class SensorDebugViewModel(application: Application) : AndroidViewModel(applicat
     val debugDataPoints = AppStateRepository.debugDataPoints
     val debugDataPointsBle = AppStateRepository.debugDataPointsBle
     val cyclePointsMqtt = AppStateRepository.cyclePointsMqtt
-    val cyclePointsBle = AppStateRepository.cyclePointsBle
 
     private val _selectedInterval = MutableStateFlow(prefs.getMqttDebugInterval())
     val selectedInterval: StateFlow<Int> = _selectedInterval.asStateFlow()

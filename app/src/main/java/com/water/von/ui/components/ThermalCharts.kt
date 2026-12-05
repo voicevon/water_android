@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
+import com.water.von.data.ThermalChannelPoint
 import com.water.von.data.ThermalCyclePoint
 import com.water.von.data.ThermalState
 import java.util.Locale
@@ -304,4 +305,175 @@ private fun DrawScope.drawSeries(
         }
     }
     drawPath(path, color = color, style = Stroke(width = strokeWidth))
+}
+
+/**
+ * BLE 1Hz 实时双联波形图（仅依赖 0xFFFF 主广播数据）：
+ *  - 上图 (52%)：1Hz 实时温度曲线 (青色，加热脉冲点以橙红高亮)
+ *  - 下图 (48%)：冷却衰减比 cool_ratio (%) + 有液/空管迟滞阈值虚线 + 状态底色
+ */
+@Composable
+fun BleLiveDualChart(
+    points: List<ThermalChannelPoint>,
+    modifier: Modifier = Modifier
+) {
+    if (points.isEmpty()) return
+
+    var rawTMin = Float.MAX_VALUE
+    var rawTMax = -Float.MAX_VALUE
+    for (p in points) {
+        val t = p.tempC
+        if (t != null) {
+            rawTMin = min(rawTMin, t)
+            rawTMax = max(rawTMax, t)
+        }
+    }
+    if (rawTMin == Float.MAX_VALUE) {
+        rawTMin = 20f; rawTMax = 35f
+    }
+    val tPad = ((rawTMax - rawTMin) * 0.15f).coerceAtLeast(1.0f)
+    val tMin = rawTMin - tPad
+    val tMax = rawTMax + tPad
+    val tRange = (tMax - tMin).coerceAtLeast(1f)
+
+    val refPt = points.last()
+    val ratioLiquidPct = refPt.ratioLiquid * 100f
+    val ratioEmptyPct = refPt.ratioEmpty * 100f
+
+    val labelPaint = remember {
+        Paint().apply {
+            color = android.graphics.Color.LTGRAY
+            textSize = 22f
+            typeface = Typeface.DEFAULT
+            textAlign = Paint.Align.RIGHT
+        }
+    }
+    val xAxisPaint = remember {
+        Paint().apply {
+            color = android.graphics.Color.LTGRAY
+            textSize = 21f
+            typeface = Typeface.DEFAULT
+            textAlign = Paint.Align.CENTER
+        }
+    }
+    val titlePaint = remember {
+        Paint().apply {
+            color = android.graphics.Color.WHITE
+            textSize = 22f
+            typeface = Typeface.DEFAULT_BOLD
+            textAlign = Paint.Align.LEFT
+        }
+    }
+    val dashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f) }
+
+    val padLeft = 104f
+    val padRight = 22f
+
+    Canvas(modifier = modifier.fillMaxSize()) {
+        val width = size.width
+        val height = size.height
+        val padTop = 30f
+        val padBottom = 34f
+        val panelGap = 32f
+        val usableH = (height - padTop - padBottom - panelGap).coerceAtLeast(60f)
+        val topH = usableH * 0.52f
+        val botH = usableH * 0.48f
+        val botTop = padTop + topH + panelGap
+
+        val chartW = (width - padLeft - padRight).coerceAtLeast(1f)
+        val n = points.size
+        fun xOf(i: Int): Float = if (n <= 1) padLeft + chartW / 2f else padLeft + chartW * (i.toFloat() / (n - 1))
+
+        val gridColor = Color(0xFF334155)
+
+        // ── 上图：1Hz 实时温度 ────────────────────────────────────
+        for (i in 0..2) {
+            val frac = i / 2f
+            val y = padTop + topH * frac
+            drawLine(gridColor, Offset(padLeft, y), Offset(width - padRight, y), strokeWidth = 1f)
+            val v = tMax - (tRange * frac)
+            drawIntoCanvas {
+                it.nativeCanvas.drawText(String.format(Locale.US, "%.1f℃", v), padLeft - 8f, y + 7f, labelPaint)
+            }
+        }
+        drawIntoCanvas {
+            it.nativeCanvas.drawText("1Hz 实时温度 (🔥 橙红=加热中)", padLeft, padTop - 8f, titlePaint)
+        }
+
+        // 加热状态浅色背景条
+        val stepW = if (n <= 1) chartW else chartW / (n - 1)
+        for (i in 0 until n) {
+            if (points[i].heating) {
+                val x0 = (xOf(i) - stepW / 2f).coerceAtLeast(padLeft)
+                val x1 = (xOf(i) + stepW / 2f).coerceAtMost(width - padRight)
+                drawRect(
+                    color = Color(0x28F97316),
+                    topLeft = Offset(x0, padTop),
+                    size = Size((x1 - x0).coerceAtLeast(1f), topH)
+                )
+            }
+        }
+
+        drawSeries(n, ::xOf, { points[it].tempC }, tMin, tRange, padTop, topH, Color(0xFF38BDF8), 3f)
+        for (i in 0 until n) {
+            val pt = points[i]
+            val t = pt.tempC
+            if (pt.heating && t != null) {
+                val y = padTop + topH - ((t - tMin) / tRange * topH)
+                drawCircle(Color(0xFFF97316), radius = 4f, center = Offset(xOf(i), y))
+            }
+        }
+
+        // ── 下图：冷却衰减比 & 状态底色 ───────────────────────────
+        for (i in 0 until n) {
+            val bg = when (points[i].state) {
+                ThermalState.LIQUID -> Color(0x22DC2626)
+                ThermalState.EMPTY -> Color(0x1816A34A)
+                ThermalState.FAULT -> Color(0x289333EA)
+                ThermalState.WAIT -> Color(0x14D97706)
+            }
+            val x0 = (xOf(i) - stepW / 2f).coerceAtLeast(padLeft)
+            val x1 = (xOf(i) + stepW / 2f).coerceAtMost(width - padRight)
+            drawRect(bg, topLeft = Offset(x0, botTop), size = Size((x1 - x0).coerceAtLeast(1f), botH))
+        }
+
+        for (i in 0..2) {
+            val frac = i / 2f
+            val y = botTop + botH * frac
+            drawLine(gridColor, Offset(padLeft, y), Offset(width - padRight, y), strokeWidth = 1f)
+            val v = 100f * (1f - frac)
+            drawIntoCanvas {
+                it.nativeCanvas.drawText("${v.roundToInt()}%", padLeft - 8f, y + 7f, labelPaint)
+            }
+        }
+        drawIntoCanvas {
+            it.nativeCanvas.drawText(
+                String.format(Locale.US, "冷却衰减比(%%)  红有液>%.0f%% · 绿空管<%.0f%%", ratioLiquidPct, ratioEmptyPct),
+                padLeft, botTop - 8f, titlePaint
+            )
+        }
+
+        val yLiq = botTop + botH - (ratioLiquidPct.coerceIn(0f, 100f) / 100f) * botH
+        val yEmp = botTop + botH - (ratioEmptyPct.coerceIn(0f, 100f) / 100f) * botH
+        drawLine(Color(0xFFF87171), Offset(padLeft, yLiq), Offset(width - padRight, yLiq), strokeWidth = 2f, pathEffect = dashEffect)
+        drawLine(Color(0xFF4ADE80), Offset(padLeft, yEmp), Offset(width - padRight, yEmp), strokeWidth = 2f, pathEffect = dashEffect)
+
+        drawSeries(
+            n, ::xOf,
+            { points[it].coolRatio?.let { r -> (r * 100f).coerceIn(0f, 100f) } },
+            0f, 100f, botTop, botH, Color(0xFFFACC15), 3.5f
+        )
+
+        drawIntoCanvas { canvas ->
+            val yLbl = botTop + botH + 22f
+            if (n == 1) {
+                canvas.nativeCanvas.drawText("1s", xOf(0), yLbl, xAxisPaint)
+            } else {
+                val indices = listOf(0, n / 2, n - 1).distinct()
+                for (idx in indices) {
+                    canvas.nativeCanvas.drawText("${idx + 1}s", xOf(idx), yLbl, xAxisPaint)
+                }
+            }
+        }
+    }
 }

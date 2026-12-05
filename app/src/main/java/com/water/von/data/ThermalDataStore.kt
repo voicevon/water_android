@@ -28,7 +28,6 @@ class ThermalDataStore(
         const val MQTT_FILE_NAME = "thermal_debug_mqtt.json"
         const val BLE_FILE_NAME = "thermal_debug_ble.json"
         const val MQTT_CYCLES_FILE_NAME = "thermal_cycles_mqtt.json"
-        const val BLE_CYCLES_FILE_NAME = "thermal_cycles_ble.json"
     }
 
     private val ioMutex = Mutex()
@@ -43,8 +42,7 @@ class ThermalDataStore(
                 val ble = SensorDataPersistence.loadDataPoints(appContext, BLE_FILE_NAME)
                 AppStateRepository.restoreThermalHistory(mqtt, ble)
                 val mqttCycles = SensorDataPersistence.loadCyclePoints(appContext, MQTT_CYCLES_FILE_NAME)
-                val bleCycles = SensorDataPersistence.loadCyclePoints(appContext, BLE_CYCLES_FILE_NAME)
-                AppStateRepository.restoreCycleHistory(mqttCycles, bleCycles)
+                AppStateRepository.restoreCycleHistory(mqttCycles)
             }
         }
     }
@@ -103,11 +101,6 @@ class ThermalDataStore(
                     BLE_FILE_NAME,
                     AppStateRepository.snapshotBlePoints()
                 )
-                SensorDataPersistence.saveCyclePoints(
-                    appContext,
-                    BLE_CYCLES_FILE_NAME,
-                    AppStateRepository.snapshotBleCycles()
-                )
             }
         }
     }
@@ -124,7 +117,6 @@ class ThermalDataStore(
                     File(appContext.filesDir, MQTT_FILE_NAME).delete()
                     File(appContext.filesDir, BLE_FILE_NAME).delete()
                     File(appContext.filesDir, MQTT_CYCLES_FILE_NAME).delete()
-                    File(appContext.filesDir, BLE_CYCLES_FILE_NAME).delete()
                 } catch (e: Exception) {
                     Log.e(TAG, "删除热脉冲历史文件失败: ${e.message}", e)
                 }

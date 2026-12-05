@@ -177,11 +177,11 @@ class AppPreferences private constructor(private val appContext: Context) {
         val d1 = stationPrefs.getInt("duration_ch1", 90).coerceIn(RelaySamplingParams.MIN_DURATION_MIN, RelaySamplingParams.MAX_DURATION_MIN)
         val d2 = stationPrefs.getInt("duration_ch2", 120).coerceIn(RelaySamplingParams.MIN_DURATION_MIN, RelaySamplingParams.MAX_DURATION_MIN)
         val d3 = stationPrefs.getInt("duration_ch3", 40).coerceIn(RelaySamplingParams.MIN_DURATION_MIN, RelaySamplingParams.MAX_DURATION_MIN)
-        val p1 = stationPrefs.getInt("pump_time_ch1", stationPrefs.getInt("channel1_time", 10))
+        val p1 = stationPrefs.getInt("pump_time_ch1", 10)
             .coerceIn(RelaySamplingParams.MIN_PUMP_SEC, RelaySamplingParams.MAX_PUMP_SEC)
-        val p2 = stationPrefs.getInt("pump_time_ch2", stationPrefs.getInt("channel2_time", 10))
+        val p2 = stationPrefs.getInt("pump_time_ch2", 10)
             .coerceIn(RelaySamplingParams.MIN_PUMP_SEC, RelaySamplingParams.MAX_PUMP_SEC)
-        val p3 = stationPrefs.getInt("pump_time_ch3", stationPrefs.getInt("channel3_time", 10))
+        val p3 = stationPrefs.getInt("pump_time_ch3", 10)
             .coerceIn(RelaySamplingParams.MIN_PUMP_SEC, RelaySamplingParams.MAX_PUMP_SEC)
         return RelaySamplingParams(
             durationMinutes = listOf(d1, d2, d3),

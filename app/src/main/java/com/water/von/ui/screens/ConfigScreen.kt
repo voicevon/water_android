@@ -1,6 +1,6 @@
 package com.water.von.ui.screens
 
-import androidx.compose.foundation.background
+import android.widget.Toast
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -8,11 +8,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -24,16 +21,20 @@ import com.water.von.ui.viewmodel.ConfigViewModel
 
 /**
  * MQTT 通信连接调试配置页 ConfigScreen
- * 提供 MQTT 连接参数表单，并在底部显示滚动黑色调试控制台
+ * 提供 MQTT 连接参数表单
  */
 @Composable
 fun ConfigScreen(viewModel: ConfigViewModel = viewModel()) {
+    val context = LocalContext.current
     val brokerIp by viewModel.brokerIp.collectAsState()
-    val brokerPort by viewModel.brokerPort.collectAsState()
+    val brokerPortText by viewModel.brokerPortText.collectAsState()
     val username by viewModel.username.collectAsState()
     val password by viewModel.password.collectAsState()
     val clientId by viewModel.clientId.collectAsState()
     val isConnected by viewModel.isConnected.collectAsState()
+
+    val portInt = brokerPortText.toIntOrNull()
+    val isPortError = brokerPortText.isNotEmpty() && (portInt == null || portInt !in 1..65535)
 
     var isPasswordVisible by remember { mutableStateOf(false) }
     val mainScrollState = rememberScrollState()
@@ -64,12 +65,14 @@ fun ConfigScreen(viewModel: ConfigViewModel = viewModel()) {
         )
 
         OutlinedTextField(
-            value = brokerPort.toString(),
-            onValueChange = { 
-                it.toIntOrNull()?.let { port -> viewModel.updateBrokerPort(port) }
-            },
+            value = brokerPortText,
+            onValueChange = { viewModel.updateBrokerPortText(it) },
             label = { Text("端口号") },
             placeholder = { Text("1883") },
+            isError = isPortError,
+            supportingText = if (isPortError) {
+                { Text("请输入 1~65535 之间的有效端口号") }
+            } else null,
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -113,7 +116,11 @@ fun ConfigScreen(viewModel: ConfigViewModel = viewModel()) {
 
         // 2. 连接/保存控制大按钮
         Button(
-            onClick = { viewModel.saveAndConnect() },
+            onClick = {
+                if (!viewModel.saveAndConnect()) {
+                    Toast.makeText(context, "请输入有效端口号 (1~65535)", Toast.LENGTH_SHORT).show()
+                }
+            },
             modifier = Modifier
                 .fillMaxWidth()
                 .height(48.dp),

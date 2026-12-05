@@ -14,6 +14,7 @@ import com.water.von.data.AppStateRepository
 import com.water.von.data.ThermalDataStore
 import com.water.von.utils.ThermalProtocolParser
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -95,13 +96,18 @@ class BleThermalScanner(
                 for (i in 0 until 3) {
                     val pt = frame.channels[i]
                     AppStateRepository.appendBleThermalPoint(i, pt)
-                    alarmController.processThermalChannel("BLE", i, pt)
                 }
                 dataStore.markBleDirty()
+                scope.launch(Dispatchers.IO) {
+                    for (i in 0 until 3) {
+                        alarmController.processThermalChannel("BLE", i, frame.channels[i])
+                    }
+                }
             }
 
             override fun onScanFailed(errorCode: Int) {
                 onConsoleLog("BLE 后台扫描失败, 错误码: $errorCode")
+                stop()
             }
         }
 

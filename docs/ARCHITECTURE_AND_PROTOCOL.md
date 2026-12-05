@@ -51,7 +51,7 @@ flowchart LR
 | `water/{station}/alarm` | 1 | 纯文本 (Retained) | 非空载荷触发「断线期间告警补发」高优先级通知；空载荷表示设备端已清除告警 |
 | `water/photo/status/+` | 1 | JPG 原始字节流（≤5MB） | 末尾段为站点英文名，仅保留与当前 `{station}` 匹配的照片并归档 |
 | `water/sensor/status` | 1 | JSON (Thermal Pulse v2) | 见 2.3 节 |
-| `water/{station}/control/response` 与 `water/+/control/response` | 1 | JSON | 统一控制平面回执：`cmd_id`, `from` (`relay`/`sensor`/`camera`), `action`, `status` (`accept`), `event` (`restarting`/`online`), `name`, `msg` |
+| `water/{station}/control/response` 与 `water/+/control/response` | 1 | JSON | 统一控制平面回执：`cmd_id`, `from` (`relay`/`sensor`), `action`, `status` (`accept`), `event` (`restarting`/`online`), `name`, `msg` |
 
 ### 2.2 发布主题（App → Device）
 
@@ -59,7 +59,7 @@ flowchart LR
 | :--- | :---: | :--- | :--- |
 | `water/{station}/config/duration/{1\|2\|3}` | 1 | 浮点字符串（分钟） | 下发通道 1~3 药液卸载预期时长（范围 `10.0`~`480.0`） |
 | `water/{station}/config/pump_time/{1\|2\|3}` | 1 | 浮点字符串（秒） | 下发通道 1~3 水泵单次运行时长（范围 `5.0`~`120.0`） |
-| `water/{station}/control` | 1 | JSON | 统一控制平面复位指令：`{"cmd_id":"...","target":"relay\|sensor\|camera\|all","action":"restart"}` |
+| `water/{station}/control` | 1 | JSON | 统一控制平面复位指令：`{"cmd_id":"...","target":"relay\|sensor\|all","action":"restart"}` |
 | `water/photo/take` | 1 | JSON | 即时抓拍：`{"site_name":"home","action":"capture"}` |
 | `water/sensor/start` | 2 | JSON | 启动上报：`{"name":"home","interval":1\|60}`；全局停止：`{"command":"stop"}` |
 

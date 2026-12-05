@@ -319,29 +319,13 @@ fun DeviceHubScreen(
                     lineHeight = 16.sp
                 )
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Button(
+                    onClick = onOpenCameraSettings,
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.fillMaxWidth().height(36.dp),
+                    contentPadding = PaddingValues(0.dp)
                 ) {
-                    Button(
-                        onClick = onOpenCameraSettings,
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.weight(1.2f).height(36.dp),
-                        contentPadding = PaddingValues(0.dp)
-                    ) {
-                        Text("⚙️ 定时拍照配置", fontSize = 12.sp)
-                    }
-
-                    Button(
-                        onClick = { rebootTarget = "camera" },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFED6C02)),
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.weight(0.8f).height(36.dp),
-                        enabled = !isRebooting,
-                        contentPadding = PaddingValues(0.dp)
-                    ) {
-                        Text("🔄 重启摄像头", fontSize = 12.sp, color = Color.White)
-                    }
+                    Text("⚙️ 定时拍照配置", fontSize = 12.sp)
                 }
             }
         }
@@ -352,8 +336,7 @@ fun DeviceHubScreen(
         val targetName = when (target) {
             "relay" -> "继电器网关"
             "sensor" -> "热脉冲传感器"
-            "camera" -> "抓拍摄像头"
-            "all" -> "全站所有节点 (Relay + Sensor + Camera)"
+            "all" -> "全站节点 (Relay + Sensor)"
             else -> target
         }
 

@@ -66,15 +66,37 @@ class AlarmController(
     private val mqttLastStates = Array(3) { ThermalState.WAIT }
     private val bleLastStates = Array(3) { ThermalState.WAIT }
 
+    private val ttsLock = Any()
     @Volatile
     private var tts: TextToSpeech? = null
+    @Volatile
+    private var isTtsReady = false
+    private var pendingSpeech: String? = null
     private var alarmRepeatingJob: Job? = null
 
     fun initTts() {
-        if (tts == null) {
+        synchronized(ttsLock) {
+            if (tts != null) return
+            isTtsReady = false
             tts = TextToSpeech(appContext) { status ->
-                if (status == TextToSpeech.SUCCESS) {
-                    tts?.language = Locale.CHINESE
+                val speechToPlay = synchronized(ttsLock) {
+                    if (status == TextToSpeech.SUCCESS) {
+                        tts?.language = Locale.CHINESE
+                        isTtsReady = true
+                        val pending = pendingSpeech
+                        pendingSpeech = null
+                        pending
+                    } else {
+                        isTtsReady = false
+                        null
+                    }
+                }
+                if (speechToPlay != null && prefs.isNotificationSoundEnabled()) {
+                    try {
+                        tts?.speak(speechToPlay, TextToSpeech.QUEUE_FLUSH, null, "water_alarm_tts")
+                    } catch (e: Exception) {
+                        Log.e(TAG, "TTS 补播失败: ${e.message}")
+                    }
                 }
             }
         }
@@ -187,8 +209,19 @@ class AlarmController(
     fun speakAlert(text: String) {
         if (!prefs.isNotificationSoundEnabled()) return
         try {
-            initTts()
-            tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "water_alarm_tts")
+            val readyNow = synchronized(ttsLock) {
+                if (isTtsReady && tts != null) {
+                    true
+                } else {
+                    pendingSpeech = text
+                    false
+                }
+            }
+            if (readyNow) {
+                tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "water_alarm_tts")
+            } else {
+                initTts()
+            }
         } catch (e: Exception) {
             Log.e(TAG, "TTS 播报失败: ${e.message}")
         }
@@ -223,11 +256,11 @@ class AlarmController(
             .setContentIntent(pendingIntent)
             .setAutoCancel(true)
 
+        builder.setSilent(!useSound)
         if (useSound) {
             builder.setDefaults(NotificationCompat.DEFAULT_ALL)
         } else {
             builder.setDefaults(NotificationCompat.DEFAULT_VIBRATE or NotificationCompat.DEFAULT_LIGHTS)
-            builder.setSound(null)
         }
 
         val manager = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
@@ -236,10 +269,14 @@ class AlarmController(
 
     fun shutdown() {
         clearAllAlarms(cancelNotifications = false)
-        try {
-            tts?.stop()
-            tts?.shutdown()
-        } catch (_: Exception) {}
-        tts = null
+        synchronized(ttsLock) {
+            isTtsReady = false
+            pendingSpeech = null
+            try {
+                tts?.stop()
+                tts?.shutdown()
+            } catch (_: Exception) {}
+            tts = null
+        }
     }
 }
