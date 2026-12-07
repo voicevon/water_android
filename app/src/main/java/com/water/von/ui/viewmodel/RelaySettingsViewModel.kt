@@ -27,7 +27,7 @@ class RelaySettingsViewModel(application: Application) : AndroidViewModel(applic
     val stationEnglishName = AppStateRepository.stationEnglishName
 
     fun updateDuration(channelIndex: Int, minutes: Int) {
-        val clamped = minutes.coerceIn(RelaySamplingParams.MIN_DURATION_MIN, RelaySamplingParams.MAX_DURATION_MIN)
+        val clamped = RelaySamplingParams.clampDuration(channelIndex, minutes)
         _params.update { cur ->
             val list = cur.durationMinutes.toMutableList()
             if (channelIndex in list.indices) list[channelIndex] = clamped

@@ -77,9 +77,12 @@ fun RelaySettingsScreen(viewModel: RelaySettingsViewModel = viewModel()) {
                         containerColor = MaterialTheme.colorScheme.secondaryContainer
                     )
                 ) {
+                    val c1Range = RelaySamplingParams.durationRangeFor(0)
+                    val c2Range = RelaySamplingParams.durationRangeFor(1)
+                    val c3Range = RelaySamplingParams.durationRangeFor(2)
                     Text(
                         text = if (selectedTab == 0) {
-                            "目标主题：water/$stationName/config/duration/1..3（单位：分钟，范围 ${RelaySamplingParams.MIN_DURATION_MIN}~${RelaySamplingParams.MAX_DURATION_MIN} 分）"
+                            "目标主题：water/$stationName/config/duration/1..3（次氯酸钠 ${c1Range.first}~${c1Range.last} 分，碳源 ${c2Range.first}~${c2Range.last} 分，铁盐 ${c3Range.first}~${c3Range.last} 分）"
                         } else {
                             "目标主题：water/$stationName/config/pump_time/1..3（单位：秒，范围 ${RelaySamplingParams.MIN_PUMP_SEC}~${RelaySamplingParams.MAX_PUMP_SEC} 秒）"
                         },
@@ -91,14 +94,15 @@ fun RelaySettingsScreen(viewModel: RelaySettingsViewModel = viewModel()) {
 
                 channelMeta.forEachIndexed { idx, (badge, name, color) ->
                     if (selectedTab == 0) {
+                        val range = RelaySamplingParams.durationRangeFor(idx)
                         ChannelParamCard(
                             badge = badge,
                             name = name,
                             badgeColor = color,
                             value = params.durationMinutes[idx],
                             unit = "分钟",
-                            minVal = RelaySamplingParams.MIN_DURATION_MIN,
-                            maxVal = RelaySamplingParams.MAX_DURATION_MIN,
+                            minVal = range.first,
+                            maxVal = range.last,
                             onValueChange = { viewModel.updateDuration(idx, it) }
                         )
                     } else {
@@ -196,7 +200,7 @@ private fun ChannelParamCard(
             }
 
             Slider(
-                value = value.toFloat(),
+                value = value.coerceIn(minVal, maxVal).toFloat(),
                 onValueChange = { onValueChange(it.roundToInt()) },
                 valueRange = minVal.toFloat()..maxVal.toFloat(),
                 modifier = Modifier.fillMaxWidth()

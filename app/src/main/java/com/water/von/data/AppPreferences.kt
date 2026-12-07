@@ -37,14 +37,30 @@ data class PeriodicPhotoConfig(
 )
 
 data class RelaySamplingParams(
-    val durationMinutes: List<Int> = listOf(90, 120, 40),
+    val durationMinutes: List<Int> = DEFAULT_DURATION_MINUTES,
     val pumpTimeSeconds: List<Int> = listOf(10, 10, 10)
 ) {
     companion object {
-        const val MIN_DURATION_MIN = 10
-        const val MAX_DURATION_MIN = 480
+        val CHANNEL_DURATION_RANGES: List<IntRange> = listOf(
+            10..40,   // C1 次氯酸钠
+            30..180,  // C2 碳源
+            20..100   // C3 铁盐
+        )
+        val DEFAULT_DURATION_MINUTES: List<Int> = listOf(30, 120, 40)
+
         const val MIN_PUMP_SEC = 5
         const val MAX_PUMP_SEC = 120
+
+        fun durationRangeFor(channelIndex: Int): IntRange =
+            CHANNEL_DURATION_RANGES.getOrElse(channelIndex) { 10..180 }
+
+        fun defaultDurationFor(channelIndex: Int): Int =
+            DEFAULT_DURATION_MINUTES.getOrElse(channelIndex) { 30 }
+
+        fun clampDuration(channelIndex: Int, minutes: Int): Int {
+            val range = durationRangeFor(channelIndex)
+            return minutes.coerceIn(range.first, range.last)
+        }
     }
 }
 
@@ -174,9 +190,18 @@ class AppPreferences private constructor(private val appContext: Context) {
     // ── 继电器采样参数（卸载时长 + 水泵时长）────────────────────────
 
     fun getRelaySamplingParams(): RelaySamplingParams {
-        val d1 = stationPrefs.getInt("duration_ch1", 90).coerceIn(RelaySamplingParams.MIN_DURATION_MIN, RelaySamplingParams.MAX_DURATION_MIN)
-        val d2 = stationPrefs.getInt("duration_ch2", 120).coerceIn(RelaySamplingParams.MIN_DURATION_MIN, RelaySamplingParams.MAX_DURATION_MIN)
-        val d3 = stationPrefs.getInt("duration_ch3", 40).coerceIn(RelaySamplingParams.MIN_DURATION_MIN, RelaySamplingParams.MAX_DURATION_MIN)
+        val d1 = RelaySamplingParams.clampDuration(
+            0,
+            stationPrefs.getInt("duration_ch1", RelaySamplingParams.defaultDurationFor(0))
+        )
+        val d2 = RelaySamplingParams.clampDuration(
+            1,
+            stationPrefs.getInt("duration_ch2", RelaySamplingParams.defaultDurationFor(1))
+        )
+        val d3 = RelaySamplingParams.clampDuration(
+            2,
+            stationPrefs.getInt("duration_ch3", RelaySamplingParams.defaultDurationFor(2))
+        )
         val p1 = stationPrefs.getInt("pump_time_ch1", 10)
             .coerceIn(RelaySamplingParams.MIN_PUMP_SEC, RelaySamplingParams.MAX_PUMP_SEC)
         val p2 = stationPrefs.getInt("pump_time_ch2", 10)
@@ -193,9 +218,18 @@ class AppPreferences private constructor(private val appContext: Context) {
         val d = params.durationMinutes
         val p = params.pumpTimeSeconds
         stationPrefs.edit().apply {
-            putInt("duration_ch1", d.getOrElse(0) { 90 }.coerceIn(RelaySamplingParams.MIN_DURATION_MIN, RelaySamplingParams.MAX_DURATION_MIN))
-            putInt("duration_ch2", d.getOrElse(1) { 120 }.coerceIn(RelaySamplingParams.MIN_DURATION_MIN, RelaySamplingParams.MAX_DURATION_MIN))
-            putInt("duration_ch3", d.getOrElse(2) { 40 }.coerceIn(RelaySamplingParams.MIN_DURATION_MIN, RelaySamplingParams.MAX_DURATION_MIN))
+            putInt(
+                "duration_ch1",
+                RelaySamplingParams.clampDuration(0, d.getOrElse(0) { RelaySamplingParams.defaultDurationFor(0) })
+            )
+            putInt(
+                "duration_ch2",
+                RelaySamplingParams.clampDuration(1, d.getOrElse(1) { RelaySamplingParams.defaultDurationFor(1) })
+            )
+            putInt(
+                "duration_ch3",
+                RelaySamplingParams.clampDuration(2, d.getOrElse(2) { RelaySamplingParams.defaultDurationFor(2) })
+            )
             putInt("pump_time_ch1", p.getOrElse(0) { 10 }.coerceIn(RelaySamplingParams.MIN_PUMP_SEC, RelaySamplingParams.MAX_PUMP_SEC))
             putInt("pump_time_ch2", p.getOrElse(1) { 10 }.coerceIn(RelaySamplingParams.MIN_PUMP_SEC, RelaySamplingParams.MAX_PUMP_SEC))
             putInt("pump_time_ch3", p.getOrElse(2) { 10 }.coerceIn(RelaySamplingParams.MIN_PUMP_SEC, RelaySamplingParams.MAX_PUMP_SEC))
