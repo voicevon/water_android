@@ -21,6 +21,7 @@ import com.water.von.data.ControlResponse
 import com.water.von.data.LogManager
 import com.water.von.data.ThermalDataStore
 import com.water.von.receiver.MqttHeartbeatReceiver
+import com.water.von.utils.MqttClientIdGenerator
 import com.water.von.utils.MqttTopics
 import com.water.von.utils.ThermalProtocolParser
 import kotlinx.coroutines.CoroutineScope
@@ -79,23 +80,29 @@ class MqttService : Service() {
             AppStateRepository.setMqttDebugging(active = true, intervalSec = intervalSeconds)
             prefs.saveMqttDebuggingState(active = true, prefix = prefix, intervalSec = intervalSeconds)
 
-            MqttBus.sendCommand(MqttCommand.Subscribe(MqttTopics.SENSOR_STATUS_TOPIC))
+            MqttBus.sendCommand(MqttCommand.Subscribe(MqttTopics.getSensorTopic(prefix)))
             val json = JSONObject().apply {
-                put("name", prefix)
+                put("target", "sensor")
+                put("action", "start")
                 put("interval", intervalSeconds)
             }
-            publish(MqttTopics.SENSOR_CONTROL_TOPIC, json.toString(), qos = 2)
+            publish(MqttTopics.getControlTopic(prefix), json.toString(), qos = 2)
         }
 
         fun stopMqttDebugging(context: Context) {
             if (!AppStateRepository.isMqttDebuggingActive.value) return
             val prefs = AppPreferences.getInstance(context)
+            val targetStation = AppStateRepository.activeSensorPrefix
+                ?: AppStateRepository.stationEnglishName.value
             AppStateRepository.setMqttDebugging(active = false)
             AppStateRepository.activeSensorPrefix = null
             prefs.saveMqttDebuggingState(active = false, prefix = null)
 
-            val json = JSONObject().apply { put("command", "stop") }
-            publish(MqttTopics.SENSOR_CONTROL_TOPIC, json.toString(), qos = 2)
+            val json = JSONObject().apply {
+                put("target", "sensor")
+                put("action", "stop")
+            }
+            publish(MqttTopics.getControlTopic(targetStation), json.toString(), qos = 2)
         }
     }
 
@@ -285,9 +292,9 @@ class MqttService : Service() {
                 withShortWakeLock("von_admin:MqttConnectWakeLock") {
                     val cfg = prefs.getMqttBrokerConfig()
                     val brokerUrl = "tcp://${cfg.brokerIp}:${cfg.brokerPort}"
-                    val clientId = cfg.clientId.ifEmpty { "WaterAdmin_${UUID.randomUUID().toString().take(8)}" }
+                    val clientId = MqttClientIdGenerator.generate("wst_adm", cfg.clientId)
 
-                    addConsoleLog("尝试连接至 MQTT Broker: $brokerUrl...")
+                    addConsoleLog("尝试连接至 MQTT Broker: $brokerUrl (clientId=$clientId)...")
                     isConnecting = true
                     try {
                         try {
@@ -356,7 +363,7 @@ class MqttService : Service() {
         val client = mqttClient ?: return
         try {
             client.subscribe(MqttTopics.SYSTEM_STATUS, 1)
-            client.subscribe(MqttTopics.PHOTO_WILDCARD, 1)
+            client.subscribe(MqttTopics.PHOTO_TOPIC, 1)
             client.subscribe(MqttTopics.SENSOR_STATUS_TOPIC, 1)
             client.subscribe(MqttTopics.CONTROL_RESPONSE_TOPIC, 1)
             addConsoleLog("已成功订阅监控与控制主题队列")
@@ -425,7 +432,7 @@ class MqttService : Service() {
         when {
             topic == MqttTopics.SENSOR_STATUS_TOPIC -> handleThermalSensorMessage(payloadBytes)
             topic == MqttTopics.SYSTEM_STATUS -> handleSystemStatusMessage(payloadBytes)
-            topic.startsWith("water/photo/status/") -> handlePhotoMessage(topic, payloadBytes)
+            topic == MqttTopics.PHOTO_TOPIC -> handlePhotoMessage(payloadBytes)
             topic == MqttTopics.CONTROL_RESPONSE_TOPIC -> handleControlResponseMessage(payloadBytes)
         }
     }
@@ -467,7 +474,7 @@ class MqttService : Service() {
         val client = mqttClient
         if (client?.isConnected == true) {
             try {
-                client.subscribe(MqttTopics.PHOTO_WILDCARD, 1)
+                client.subscribe(MqttTopics.PHOTO_TOPIC, 1)
                 addConsoleLog("[前台刷新] 已重新订阅照片主题，等待 Broker 下发最新 Retained 照片")
             } catch (e: Exception) {
                 addConsoleLog("[前台刷新] 重新订阅失败（可能半开假在线），立即触发重连: ${e.message}")
@@ -483,12 +490,8 @@ class MqttService : Service() {
         }
     }
 
-    private fun handlePhotoMessage(topic: String, payloadBytes: ByteArray) {
-        val stationName = topic.substringAfter("water/photo/status/")
-        if (stationName != AppStateRepository.stationEnglishName.value) {
-            addConsoleLog("收到其他站点的图片回传 ($stationName)，已忽略")
-            return
-        }
+    private fun handlePhotoMessage(payloadBytes: ByteArray) {
+        val stationName = AppStateRepository.stationEnglishName.value
         if (payloadBytes.isEmpty()) {
             addConsoleLog("收到空图片载荷（Retained 已清除），已忽略")
             return

@@ -82,8 +82,8 @@ fun ConfigScreen(viewModel: ConfigViewModel = viewModel()) {
         OutlinedTextField(
             value = clientId,
             onValueChange = { viewModel.updateClientId(it) },
-            label = { Text("客户端 ID (ClientID)") },
-            placeholder = { Text("为空时自动生成") },
+            label = { Text("客户端 ID 前缀 (可选)") },
+            placeholder = { Text("留空自动生成；填写时自动附加唯一后缀防冲突") },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
             shape = RoundedCornerShape(8.dp)

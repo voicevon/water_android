@@ -40,6 +40,16 @@ data class RelaySamplingParams(
     val durationMinutes: List<Int> = DEFAULT_DURATION_MINUTES,
     val pumpTimeSeconds: List<Int> = listOf(10, 10, 10)
 ) {
+    fun toConfigParamsJson(): String {
+        val d = (0 until 3).joinToString(",") { idx ->
+            clampDuration(idx, durationMinutes.getOrElse(idx) { defaultDurationFor(idx) }).toString()
+        }
+        val p = (0 until 3).joinToString(",") { idx ->
+            pumpTimeSeconds.getOrElse(idx) { 10 }.coerceIn(MIN_PUMP_SEC, MAX_PUMP_SEC).toString()
+        }
+        return """{"duration_min":[$d],"pump_sec":[$p]}"""
+    }
+
     companion object {
         val CHANNEL_DURATION_RANGES: List<IntRange> = listOf(
             10..40,   // C1 次氯酸钠

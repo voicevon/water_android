@@ -45,10 +45,10 @@ class PeriodicPhotoController(
                 if (AppStateRepository.isConnected.value) {
                     val station = AppStateRepository.stationEnglishName.value
                     val jsonPayload = JSONObject().apply {
-                        put("site_name", station)
+                        put("target", "camera")
                         put("action", "capture")
                     }.toString()
-                    onPublish(MqttTopics.CONTROL_TAKE_PHOTO, jsonPayload)
+                    onPublish(MqttTopics.getControlTopic(station), jsonPayload)
                     onConsoleLog("[定时巡视] 已下发拍照指令 → $station")
                 } else {
                     onConsoleLog("[定时巡视] MQTT 未连接，跳过本次拍照")

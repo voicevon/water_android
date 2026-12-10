@@ -82,9 +82,9 @@ fun RelaySettingsScreen(viewModel: RelaySettingsViewModel = viewModel()) {
                     val c3Range = RelaySamplingParams.durationRangeFor(2)
                     Text(
                         text = if (selectedTab == 0) {
-                            "目标主题：water/$stationName/config/duration/1..3（次氯酸钠 ${c1Range.first}~${c1Range.last} 分，碳源 ${c2Range.first}~${c2Range.last} 分，铁盐 ${c3Range.first}~${c3Range.last} 分）"
+                            "目标主题：w/$stationName/down/config（次氯酸钠 ${c1Range.first}~${c1Range.last} 分，碳源 ${c2Range.first}~${c2Range.last} 分，铁盐 ${c3Range.first}~${c3Range.last} 分）"
                         } else {
-                            "目标主题：water/$stationName/config/pump_time/1..3（单位：秒，范围 ${RelaySamplingParams.MIN_PUMP_SEC}~${RelaySamplingParams.MAX_PUMP_SEC} 秒）"
+                            "目标主题：w/$stationName/down/config（单位：秒，范围 ${RelaySamplingParams.MIN_PUMP_SEC}~${RelaySamplingParams.MAX_PUMP_SEC} 秒）"
                         },
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,

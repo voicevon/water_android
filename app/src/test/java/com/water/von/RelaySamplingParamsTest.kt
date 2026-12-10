@@ -49,4 +49,19 @@ class RelaySamplingParamsTest {
         assertEquals(100, RelaySamplingParams.clampDuration(2, 100))
         assertEquals(100, RelaySamplingParams.clampDuration(2, 480))
     }
+
+    @Test
+    fun toConfigParamsJson_formatsSingleJsonPayloadWithClampedValues() {
+        val defaultJson = RelaySamplingParams().toConfigParamsJson()
+        assertEquals("""{"duration_min":[30,120,40],"pump_sec":[10,10,10]}""", defaultJson)
+
+        val outOfBounds = RelaySamplingParams(
+            durationMinutes = listOf(90, 10, 480),
+            pumpTimeSeconds = listOf(1, 35, 300)
+        )
+        assertEquals(
+            """{"duration_min":[40,30,100],"pump_sec":[5,35,120]}""",
+            outOfBounds.toConfigParamsJson()
+        )
+    }
 }

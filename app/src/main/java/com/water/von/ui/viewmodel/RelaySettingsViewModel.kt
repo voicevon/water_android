@@ -11,7 +11,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import java.util.Locale
 
 /**
  * 继电器采样参数配置页 ViewModel
@@ -45,7 +44,7 @@ class RelaySettingsViewModel(application: Application) : AndroidViewModel(applic
     }
 
     /**
-     * 将三通道全部采样参数持久化并下发至 water/{station}/config/duration/1..3 与 pump_time/1..3
+     * 将三通道全部采样参数持久化并以单条 JSON 下发至 water/{station}/config/params
      * @return 是否已连接并成功加入发送队列
      */
     fun saveAndPublishAll(): Boolean {
@@ -53,13 +52,12 @@ class RelaySettingsViewModel(application: Application) : AndroidViewModel(applic
         prefs.saveRelaySamplingParams(current)
         if (!isConnected.value) return false
 
-        for (i in 0 until 3) {
-            val ch = i + 1
-            val durStr = String.format(Locale.US, "%.1f", current.durationMinutes[i].toFloat())
-            val pumpStr = String.format(Locale.US, "%.1f", current.pumpTimeSeconds[i].toFloat())
-            MqttService.publish(MqttTopics.getDurationConfigTopic(ch), durStr, qos = 1)
-            MqttService.publish(MqttTopics.getPumpTimeConfigTopic(ch), pumpStr, qos = 1)
-        }
+        MqttService.publish(
+            topic = MqttTopics.CONFIG_PARAMS_TOPIC,
+            payload = current.toConfigParamsJson(),
+            qos = 1,
+            retained = false
+        )
         return true
     }
 }
